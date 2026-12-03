@@ -60,6 +60,7 @@ def traceability_rows(lot):
         kg_adj, _ = d.adjustment_totals()
         rows.append(
             {
+                "id": d.id,
                 "receipt_no": d.receipt_no,
                 "farmer_code": d.farmer.farmer_code,
                 "farmer_name": d.farmer.full_name,
