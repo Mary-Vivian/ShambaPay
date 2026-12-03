@@ -1,0 +1,227 @@
+# ShambaPay
+
+ShambaPay records every farmer delivery at a buying centre, works out what each farmer is owed, pays them by M-Pesa and keeps the traceability records exporters and regulators ask for. It is built for a produce aggregator (avocado and mango in the demo data) with several collection points.
+
+It has three parts that share one API:
+
+| Part | Folder | Stack | Who uses it |
+|---|---|---|---|
+| API | `backend/` | Django 5.2, Django REST Framework, SimpleJWT, PostgreSQL, Celery + Redis | Everything below |
+| Web app | `web/` | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Recharts | Owner, accountant, clerk; farmer portal |
+| Android app | `android/` | Kotlin, Jetpack Compose, Room, WorkManager, Retrofit | Clerks in the field, offline |
+
+> **Guardrail.** This is a portfolio build. It ships with fake data, a mock M-Pesa and a console SMS sender, and is wired for the Safaricom and Africa's Talking **sandboxes**. Do not move real money until a real client has a registered business, an approved M-Pesa B2C shortcode and a data protection plan registered with the ODPC.
+
+---
+
+## Quick start
+
+### With Docker
+
+```bash
+cp .env.example .env
+docker compose up --build
+docker compose exec api python manage.py seed_demo
+```
+
+Open http://localhost:3000. The API is at http://localhost:8000/api/v1/ and the Django admin at http://localhost:8000/admin/.
+
+### Without Docker
+
+Needs Python 3.12+, Node 22, PostgreSQL 16. Redis is optional: with `CELERY_TASK_ALWAYS_EAGER=1` jobs run inline.
+
+```bash
+# API
+cd backend
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+createdb shambapay   # or set DATABASE_URL
+export DEBUG=1 CELERY_TASK_ALWAYS_EAGER=1
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
+
+# Web (second terminal)
+cd web
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+### Demo accounts
+
+All use the password `ShambaPay#2026`.
+
+| Email | Role | Notes |
+|---|---|---|
+| owner@demo.shambapay.test | Owner | Sets prices, approves pay runs, manages staff |
+| accountant@demo.shambapay.test | Accountant | Approves deliveries, adds deductions, creates and executes pay runs |
+| clerk.kangema@demo.shambapay.test | Clerk | Kangema Buying Centre only |
+| clerk.kandara@demo.shambapay.test | Clerk | Kandara Buying Centre only |
+| owner@pwani.shambapay.test | Owner of a second business | Use it to check that two businesses never see each other's data |
+
+Farmer `FM-000016` has the phone `254711000000`. The mock M-Pesa fails any number ending in `000`, so the first pay run shows one failure you can fix (edit the phone) and retry.
+
+The farmer portal is at http://localhost:3000/portal/mavuno-fresh. A farmer enters their phone number; with `SMS_PROVIDER=console` the one-time code appears in the API log.
+
+### Android
+
+Open `android/` in Android Studio (Ladybug or newer), let Gradle sync, and run on an emulator. The default server address `http://10.0.2.2:8000/api/v1/` reaches the API running on your laptop. Sign in as a clerk once with signal; after that, deliveries can be recorded in airplane mode and upload when the phone is back online. CI builds a debug APK on every push (Actions tab, artifact `shambapay-clerk-debug-apk`).
+
+### Tests
+
+```bash
+cd backend && pytest
+```
+
+45 tests cover the spec's rules, including the worked example (120.5 kg gross, 2.5 kg crates, KES 70/kg, KES 1,000 advance, KES 7,260 paid), offline sync of 20 deliveries with no duplicates, two-person pay run approval, failed payment retry, callback forgery, the PostgreSQL append-only trigger and isolation between two businesses.
+
+---
+
+## How it works
+
+### Roles
+
+| Role | Can | Cannot |
+|---|---|---|
+| Owner | Everything: staff, collection points, prices, approve pay runs, all reports | Edit approved or paid records (adjustments only); approve a pay run they created |
+| Clerk | Register farmers and record deliveries at their own collection point, void their own unapproved deliveries | Change prices, see other centres, approve, pay |
+| Accountant | Approve deliveries, add adjustments, deductions and advances, create and execute pay runs, export reports | Record deliveries, set prices, approve pay runs |
+| Farmer | See their own statement in the portal after an SMS code | See anyone else's data |
+
+Roles are enforced on the server in permission classes (`apps/accounts/permissions.py`). The web app only hides buttons; a forbidden call gets a 403.
+
+### Money rules
+
+- **The ledger is the balance.** A farmer's balance is `SUM(ledger_entries.amount)`. Nothing stores a balance that can be edited.
+- **Append-only.** Ledger entries, audit logs, price rows and delivery adjustments refuse updates and deletes in the model layer, and a PostgreSQL trigger (`ledger/migrations/0002_append_only_triggers.py`) refuses them even from raw SQL.
+- **Corrections are new entries.** A wrong weight on an approved delivery gets a signed adjustment (for example −3 kg), priced at the delivery's original price, with a reason. The original row never changes.
+- **Decimals only.** Money is `Decimal(12,2)`, weights `Decimal(8,2)`, rounding is half-up. The API returns decimals as strings.
+- **Separation of duties.** The person who approves a delivery cannot be the clerk who recorded it. The person who approves a pay run cannot be the person who created it (checked in code and by a database constraint).
+- **Idempotent money movement.** Each payment has a unique `idempotency_key`; the worker only sends a payment whose row it has locked in `queued` state, so a duplicated job, a double click or a retried request never pays twice.
+
+### The cycle
+
+1. **Register a farmer.** Phone numbers are accepted as `07…`, `01…`, `+254…` and stored as `2547XXXXXXXX` or `2541XXXXXXXX`. National ID and phone are unique within the business. Codes run `FM-000001`, `FM-000002`, …
+2. **Set prices.** One row per crop, variety and grade from an effective date. A delivery uses the latest row in force on its delivery date, so a new price never changes a past delivery.
+3. **Record a delivery.** The clerk sends weights; the server picks the price, computes net kg and amount, assigns `D-YYYYMMDD-NNNN`, saves, and queues an SMS receipt after the transaction commits.
+4. **Approve.** Approval locks the delivery and writes the `delivery_credit` ledger entry. Until then the farmer is owed nothing, and a mistake is fixed by voiding and re-entering.
+5. **Deductions and advances** are negative ledger entries with a reason and category.
+6. **Pay run.** For each active farmer: credits dated up to the period end, minus every deduction, advance and payment whatever its date, minus money already promised in open payments. The result is rounded down to whole shillings (M-Pesa B2C takes integers) and capped at the per-transaction limit; anything under the minimum payout carries forward. Draft → a second person approves → execute queues one M-Pesa B2C request per farmer → callbacks mark each `success` or `failed` → the run ends `completed` or `partially_failed` → failed ones can be retried after fixing the phone.
+7. **Statements.** Each successful payment sends an SMS summary. Accountants download a statement per farmer as PDF or CSV for any date range.
+8. **Lots and traceability.** Approved deliveries of one crop are grouped into a lot (`LOT-2026-0001`). The traceability report lists each farmer, village, date, weight, collection point and maturity result, as JSON or PDF.
+9. **Sales and margin.** A closed lot is sold to a buyer at a price per kg; the lot shows revenue, farmer cost (including adjustments) and margin.
+
+### API
+
+All paths are under `/api/v1/`. Lists are paginated (50 per page). Validation errors return 400 with field errors; role violations return 403.
+
+| Endpoint | Roles | Purpose |
+|---|---|---|
+| `POST auth/login/`, `auth/refresh/`, `GET auth/me/` | Anyone | JWT sign in, refresh, profile |
+| `GET, PATCH organization/` | All / owner | Business settings (minimum payout, SMS signature) |
+| `GET, POST, PATCH users/`, `collection-points/` | Owner | Staff and collection points |
+| `GET, POST farmers/`, `GET, PATCH farmers/{id}/` | Clerk, owner (write) | Register and search (`?q=` code, phone, name, ID) |
+| `GET farmers/lookup/?updated_since=` | Staff | Compact list for search boxes and the Android cache |
+| `GET farmers/{id}/ledger/`, `statement/?from=&to=&format=json\|csv\|pdf` | Accountant, owner | Balance, entries, statement |
+| `GET, POST prices/`, `GET prices/current/` | Owner (write), all (read) | Price list |
+| `GET, POST deliveries/` | Clerk, owner (write), all (read) | Record and list |
+| `POST deliveries/sync/` | Clerk, owner | Offline batch upload, deduplicated by `client_uuid` |
+| `POST deliveries/{id}/approve/`, `deliveries/approve-bulk/` | Accountant, owner | Lock for payment |
+| `POST deliveries/{id}/adjust/` | Accountant, owner | Signed correction with reason |
+| `POST deliveries/{id}/void/` | Clerk (own), accountant, owner | Cancel an unapproved delivery |
+| `GET, POST ledger/entries/` | Accountant, owner | Deductions and advances |
+| `GET, POST payruns/`, `GET payruns/{id}/` | Accountant, owner | Draft and view pay runs |
+| `POST payruns/{id}/approve/` | Owner (not the creator) | Approve |
+| `POST payruns/{id}/execute/`, `retry-failed/`, `cancel/` | Owner, accountant | Send, retry, cancel |
+| `POST mpesa/b2c/result/{token}/`, `timeout/{token}/` | Safaricom only | Payment results (no JWT; secret path token and stored ConversationID check) |
+| `GET, POST lots/`, `POST lots/{id}/add-deliveries/`, `close/`, `GET lots/{id}/traceability.pdf` | Accountant, owner | Lots and traceability |
+| `GET, POST, PATCH lots/{id}/sale/`, `GET, POST buyers/` | Accountant, owner | Sales, buyer payment, margin |
+| `GET reports/daily-collection/?date=&format=csv`, `reports/payments.csv`, `reports/dashboard/` | Staff | Reports and dashboard data |
+| `GET sms/`, `audit-logs/` | Accountant, owner | SMS log and audit log |
+| `POST portal/request-code/`, `portal/verify/`, `GET portal/statement/` | Farmers | One-time-code portal |
+| `POST sms/delivery-report/{token}/` | Africa's Talking only | SMS delivery reports |
+
+Example request and response for recording a delivery are in the build spec; `apps/deliveries/tests/test_deliveries.py::test_worked_example_from_spec` asserts them.
+
+---
+
+## Decisions that fill gaps in the spec
+
+The spec left these open. Each choice below is implemented and can be changed.
+
+**Accounts and auth**
+- Staff sign in with **email and password**; JWT access tokens last 30 minutes, refresh tokens 7 days with rotation. Login is rate limited (20/minute).
+- The web app keeps tokens in `localStorage`. This is simple and fine for a portfolio; a production deployment should move to httpOnly cookies issued by a Next.js route handler.
+- Users are deactivated, never deleted. An owner cannot deactivate themselves.
+- The Android app is for clerks (owners may also use it). Accountants are told to use the web app.
+
+**Data model additions** (beyond the spec's twelve tables)
+- `organizations`: every table has an `organization` foreign key now, and every query is filtered by the caller's organization. This delivers the phase 3 "two businesses on one system" requirement; there is a test for it.
+- `sequences`: row-locked counters for farmer codes, receipt numbers and lot codes, so two clerks never get the same number.
+- `delivery_adjustments`: the signed corrections, linked one-to-one with their ledger entry.
+- `sales`: phase 3 buyer sales and margin per lot.
+- `payment_attempts`: raw request/response/callback bodies for every M-Pesa interaction, for reconciliation.
+- `farmer_otps`: hashed one-time codes for the farmer portal.
+- Farmers have two consents: `consent_data` (required to register, under the Data Protection Act 2019) and `consent_sms` (optional; without it the SMS is logged as `skipped`, not sent).
+- Delivery status adds who approved or voided and when; `void` is only possible before approval.
+- `ledger_entries.entry_date` is the business date (delivery date for credits) and drives statements and pay run periods; `created_at` is when the row was written.
+
+**Delivery rules**
+- Avocado deliveries must include dry matter % and a pass or fail maturity result. Other crops leave them empty. The clerk records the test result; the system does not derive pass/fail from a threshold, because the standard differs by variety and buyer.
+- A delivery older than 14 days, or more than 10 minutes in the future, is rejected (protects against a phone with a wrong clock).
+- Tare defaults to 1.25 kg per crate in both apps; the clerk can type the actual tare.
+- Receipt numbers are per business per day: `D-20261203-0042`.
+
+**Pay runs**
+- Minimum payout defaults to KES 100 per business (owner can change it); M-Pesa's own minimum (KES 10) and per-transaction maximum (KES 250,000, configurable) also apply.
+- Payouts are whole shillings; cents carry forward.
+- A draft can be cancelled, which releases the reserved balances.
+- A Daraja **queue timeout** means Safaricom did not process the request, so the payment is marked failed and can be retried. A network error while sending leaves the payment as `sent` and waits for the callback, because Safaricom may have received it.
+- Callbacks are matched on `OriginatorConversationID` (ours, unique per attempt) and must agree with the stored `ConversationID`; duplicates are ignored. The endpoint always answers 200 so Safaricom stops retrying.
+- Advances recorded in the ledger are cash or goods already given to the farmer. Paying an advance out by M-Pesa is not built.
+
+**SMS**
+- Messages: delivery receipt, void notice, correction notice, payment statement and portal code. All are written to `sms_logs` inside the same transaction as the change and sent after commit.
+- Africa's Talking delivery reports update the log through a token-protected callback.
+
+**Farmer portal**
+- A farmer opens `/portal/<business-slug>`, enters their phone, receives a 6-digit code (5 minutes, single use, 5 guesses, rate limited per phone and IP; stored hashed), and gets a 12-hour signed token that only reads their own statement. The request endpoint answers the same way whether or not the phone is registered.
+
+**Reports**
+- PDFs are generated with ReportLab (pure Python, no system packages), so the Docker image stays small.
+- CSV and PDF exports are recorded in the audit log.
+
+**Hosting**
+- `render.yaml` deploys the API, a Celery worker, PostgreSQL and Key Value (Redis) on Render. The Next.js app deploys to Vercel with `web/` as the root directory and `NEXT_PUBLIC_API_URL` set. Railway or Fly.io work the same way with the two Dockerfiles. Check each host's current free tier and pricing before choosing.
+- Daraja needs a public HTTPS callback URL even in development: run `ngrok http 8000` or `cloudflared tunnel --url http://localhost:8000` and put that address in `MPESA_CALLBACK_BASE_URL`.
+
+**Left out**, as the spec says: USSD, AI features, multi-currency, tax rules, and anything that needs real money.
+
+---
+
+## Going from sandbox to real money
+
+1. Create an app at https://developer.safaricom.co.ke, enable the B2C API, and copy the sandbox consumer key and secret. Generate the `SecurityCredential` by encrypting the initiator password with Safaricom's sandbox certificate.
+2. Set `MPESA_PROVIDER=daraja`, the keys, `MPESA_SHORTCODE`, `MPESA_INITIATOR_NAME`, `MPESA_SECURITY_CREDENTIAL`, `MPESA_CALLBACK_BASE_URL` and a long random `MPESA_CALLBACK_TOKEN`.
+3. For Africa's Talking, create a sandbox app, set `SMS_PROVIDER=africastalking`, `AT_USERNAME=sandbox`, `AT_API_KEY`, and register `https://<api>/api/v1/sms/delivery-report/<SMS_CALLBACK_TOKEN>/` as the delivery report URL.
+4. Production needs the client's own approved B2C shortcode, `MPESA_ENVIRONMENT=production`, a funded B2C account, a registered sender ID, and the business's data protection registration.
+
+## Repository layout
+
+```
+backend/
+  config/            settings, URLs, Celery app
+  apps/accounts/     organizations, users, collection points, roles, audit log, sequences, seed_demo
+  apps/farmers/      registration, search, statement endpoints
+  apps/pricing/      price list
+  apps/deliveries/   recording, offline sync, approval, adjustments, void
+  apps/ledger/       append-only ledger, deductions and advances, statements
+  apps/payments/     pay runs, M-Pesa B2C client and mock, callbacks
+  apps/lots/         lots, buyers, sales, traceability
+  apps/notifications SMS log and providers
+  apps/reports/      daily collection, payments CSV, dashboard, PDF builders
+  apps/portal/       farmer one-time-code portal
+web/src/app/         Next.js pages ((staff) console, login, portal)
+android/app/         Kotlin clerk app
+```
