@@ -1,0 +1,10 @@
+# Keep Unix line endings for files that run inside Linux containers or as shell scripts,
+# even when the repo is cloned on Windows with core.autocrlf=true.
+* text=auto
+*.sh text eol=lf
+gradlew text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary

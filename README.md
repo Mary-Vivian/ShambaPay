@@ -18,13 +18,33 @@ It has three parts that share one API:
 
 ### With Docker
 
+Needs Docker Desktop (Windows or macOS) or Docker Engine with Compose v2.24 or newer. No `.env` file is needed: the defaults run the mock M-Pesa and console SMS.
+
+macOS or Linux:
+
 ```bash
-cp .env.example .env
 docker compose up --build
 docker compose exec api python manage.py seed_demo
 ```
 
-Open http://localhost:3000. The API is at http://localhost:8000/api/v1/ and the Django admin at http://localhost:8000/admin/.
+Windows PowerShell (from the folder you cloned into, e.g. `C:\Users\<you>\ShambaPay`):
+
+```powershell
+docker compose up --build -d
+docker compose exec api python manage.py seed_demo
+docker compose logs -f api worker   # optional: watch the API and the M-Pesa/SMS worker
+```
+
+Open http://localhost:3000. The API is at http://localhost:8000/api/v1/ and the Django admin at http://localhost:8000/admin/. Stop everything with `docker compose down` (add `-v` to also delete the database).
+
+To use Safaricom or Africa's Talking sandbox keys, copy the example file and fill it in. Values in `.env` override the defaults.
+
+```bash
+cp .env.example .env                  # macOS / Linux
+```
+```powershell
+Copy-Item .env.example .env           # Windows PowerShell
+```
 
 ### Without Docker
 
@@ -47,6 +67,22 @@ cp .env.example .env.local
 npm install
 npm run dev
 ```
+
+On Windows PowerShell the API steps are:
+
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1      # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -r requirements-dev.txt
+$env:DEBUG = "1"; $env:CELERY_TASK_ALWAYS_EAGER = "1"
+$env:DATABASE_URL = "postgres://postgres:<your-password>@localhost:5432/shambapay"
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
+```
+
+and for the web app: `cd web; Copy-Item .env.example .env.local; npm install; npm run dev`.
 
 ### Demo accounts
 
