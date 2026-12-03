@@ -1,0 +1,118 @@
+import json
+import logging
+
+from django.conf import settings
+from django.http import Http404
+from django.utils.crypto import constant_time_compare
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+from apps.accounts.mixins import OrgScopedViewSetMixin
+from apps.accounts.permissions import ACCOUNTANT, OWNER
+from apps.deliveries.serializers import ReasonSerializer
+
+from . import services
+from .models import Payment, PayRun
+from .serializers import PaymentSerializer, PayRunCreateSerializer, PayRunDetailSerializer, PayRunSerializer
+
+log = logging.getLogger(__name__)
+
+
+class PayRunViewSet(OrgScopedViewSetMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
+    queryset = PayRun.objects.select_related("created_by", "approved_by")
+    filterset_fields = ["status"]
+    role_map = {
+        "list": (OWNER, ACCOUNTANT),
+        "retrieve": (OWNER, ACCOUNTANT),
+        "create": (ACCOUNTANT, OWNER),
+        "approve": (OWNER,),
+        "cancel": (OWNER, ACCOUNTANT),
+        "execute": (OWNER, ACCOUNTANT),
+        "retry_failed": (OWNER, ACCOUNTANT),
+    }
+
+    def get_serializer_class(self):
+        return PayRunDetailSerializer if self.action == "retrieve" else PayRunSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.action == "retrieve":
+            qs = qs.prefetch_related("payments__farmer")
+        return qs
+
+    def _detail(self, run):
+        run = self.get_queryset().prefetch_related("payments__farmer").get(pk=run.pk)
+        return Response(PayRunDetailSerializer(run).data)
+
+    def create(self, request):
+        ser = PayRunCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        run = services.create_pay_run(
+            organization=request.user.organization, user=request.user, request=request, **ser.validated_data
+        )
+        resp = self._detail(run)
+        resp.status_code = status.HTTP_201_CREATED
+        return resp
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        return self._detail(services.approve_pay_run(pay_run=self.get_object(), user=request.user, request=request))
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        ser = ReasonSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        run = services.cancel_pay_run(
+            pay_run=self.get_object(), user=request.user, reason=ser.validated_data["reason"], request=request
+        )
+        return self._detail(run)
+
+    @action(detail=True, methods=["post"])
+    def execute(self, request, pk=None):
+        return self._detail(services.execute_pay_run(pay_run=self.get_object(), user=request.user, request=request))
+
+    @action(detail=True, methods=["post"], url_path="retry-failed")
+    def retry_failed(self, request, pk=None):
+        return self._detail(services.retry_failed(pay_run=self.get_object(), user=request.user, request=request))
+
+
+class PaymentViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    queryset = Payment.objects.select_related("farmer")
+    serializer_class = PaymentSerializer
+    role_map = {"*": (OWNER, ACCOUNTANT)}
+    filterset_fields = ["pay_run", "farmer", "status"]
+    search_fields = ["mpesa_receipt", "farmer__farmer_code", "phone"]
+
+
+def _check_token(token):
+    if not constant_time_compare(token, settings.MPESA["CALLBACK_TOKEN"]):
+        raise Http404
+
+
+def _body(request):
+    try:
+        return request.data if isinstance(request.data, dict) else json.loads(request.body or b"{}")
+    except ValueError:
+        return {}
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def b2c_result(request, token):
+    """Safaricom ResultURL. Protected by a secret path token and matched against the
+    stored OriginatorConversationID/ConversationID. Always answers 200 so Safaricom stops retrying."""
+    _check_token(token)
+    services.handle_result(_body(request), kind="result")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def b2c_timeout(request, token):
+    _check_token(token)
+    services.handle_result(_body(request), kind="timeout")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
