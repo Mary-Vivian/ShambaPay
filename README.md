@@ -23,7 +23,7 @@ Needs Docker Desktop (Windows or macOS) or Docker Engine with Compose v2.24 or n
 macOS or Linux:
 
 ```bash
-docker compose up --build
+docker compose up --build -d
 docker compose exec api python manage.py seed_demo
 ```
 
@@ -34,6 +34,8 @@ docker compose up --build -d
 docker compose exec api python manage.py seed_demo
 docker compose logs -f api worker   # optional: watch the API and the M-Pesa/SMS worker
 ```
+
+A one-off `migrate` container creates the tables before the API and worker start. `seed_demo` waits for the database and migrations, retries if Postgres is busy, and does nothing if the demo data already exists, so it is safe to run straight away or more than once.
 
 Open http://localhost:3000. The API is at http://localhost:8000/api/v1/ and the Django admin at http://localhost:8000/admin/. Stop everything with `docker compose down` (add `-v` to also delete the database).
 

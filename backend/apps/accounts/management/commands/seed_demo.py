@@ -1,12 +1,14 @@
 """Fake data for demos and the portfolio. Every name, ID and phone number here is invented."""
 
 import random
+import time
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, OperationalError, connections, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from apps.accounts.models import CollectionPoint, Organization, User
@@ -60,8 +62,51 @@ VILLAGES = [
 class Command(BaseCommand):
     help = "Create a demo business with users, prices, farmers and deliveries (fake data only)."
 
-    @transaction.atomic
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--wait", type=int, default=180, help="Seconds to wait for the database and migrations (default 180)."
+        )
+
     def handle(self, *args, **opts):
+        """Safe to run while the API container is still starting: waits until the database
+        is reachable and every migration is applied, retries if Postgres reports a deadlock
+        or lost connection, and does nothing if the demo business already exists."""
+        deadline = time.monotonic() + opts["wait"]
+        self._wait_for_migrations(deadline)
+        for attempt in range(1, 6):
+            try:
+                with transaction.atomic():
+                    self._seed()
+                return
+            except OperationalError as exc:  # deadlock, serialization failure, connection reset
+                if attempt == 5:
+                    raise
+                self.stdout.write(self.style.WARNING(f"Database busy ({exc.__class__.__name__}); retrying in {attempt * 3}s"))
+                connections.close_all()
+                time.sleep(attempt * 3)
+
+    def _wait_for_migrations(self, deadline):
+        announced = False
+        while True:
+            try:
+                conn = connections[DEFAULT_DB_ALIAS]
+                conn.ensure_connection()
+                executor = MigrationExecutor(conn)
+                pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+                if not pending:
+                    return
+                reason = f"{len(pending)} migrations not applied yet"
+            except OperationalError as exc:
+                reason = f"database not ready ({exc.__class__.__name__})"
+                connections.close_all()
+            if time.monotonic() > deadline:
+                raise SystemExit(f"Gave up waiting: {reason}. Run `python manage.py migrate` and try again.")
+            if not announced:
+                self.stdout.write(f"Waiting for the database: {reason}...")
+                announced = True
+            time.sleep(2)
+
+    def _seed(self):
         if Organization.objects.filter(slug="mavuno-fresh").exists():
             self.stdout.write(self.style.WARNING("Demo data already present; nothing to do."))
             return

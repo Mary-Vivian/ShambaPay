@@ -1,5 +1,5 @@
 # Local stack: PostgreSQL, Redis, Django API, Celery worker and the Next.js web app.
-#   docker compose up --build
+#   docker compose up --build -d
 #   docker compose exec api python manage.py seed_demo
 # Works with no .env file: the defaults below run the mock M-Pesa and console SMS.
 # To use real sandbox keys, copy .env.example to .env and fill it in; .env values win.
@@ -30,6 +30,18 @@ services:
   redis:
     image: redis:7-alpine
 
+  # Runs migrations once and exits; the API and worker start only after it succeeds,
+  # so nothing writes to the database while tables are still being created.
+  migrate:
+    build: ./backend
+    command: python manage.py migrate --noinput
+    env_file:
+      - path: .env
+        required: false
+    environment: *backend-env
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
 
   api:
     build: ./backend
@@ -38,8 +50,14 @@ services:
         required: false
     environment: *backend-env
     ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
       redis: { condition: service_started }
 
   worker:
@@ -49,7 +67,9 @@ services:
       - path: .env
         required: false
     environment: *backend-env
-    depends_on: [api, redis]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
 
   web:
     build:
@@ -57,7 +77,8 @@ services:
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
     ports: ["3000:3000"]
-    depends_on: [api]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
