@@ -1,0 +1,58 @@
+# Render Blueprint: Django API, Celery worker, PostgreSQL and Redis-compatible Key Value.
+# The Next.js app deploys to Vercel (see README). Check Render's current plans and pricing first.
+envVarGroups:
+  - name: shambapay-shared
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: MPESA_CALLBACK_TOKEN
+        generateValue: true
+      - key: SMS_CALLBACK_TOKEN
+        generateValue: true
+      - key: DEBUG
+        value: "0"
+      - key: USE_REDIS_CACHE
+        value: "1"
+      - key: MPESA_PROVIDER
+        value: mock
+      - key: SMS_PROVIDER
+        value: console
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: MPESA_CALLBACK_BASE_URL
+        sync: false
+
+services:
+  - type: web
+    name: shambapay-api
+    runtime: docker
+    rootDir: backend
+    healthCheckPath: /health/
+    envVars:
+      - fromGroup: shambapay-shared
+      - key: DATABASE_URL
+        fromDatabase: { name: shambapay-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: shambapay-redis, property: connectionString }
+
+  - type: worker
+    name: shambapay-worker
+    runtime: docker
+    rootDir: backend
+    dockerCommand: celery -A config worker --loglevel=info --concurrency=2
+    envVars:
+      - fromGroup: shambapay-shared
+      - key: DATABASE_URL
+        fromDatabase: { name: shambapay-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: shambapay-redis, property: connectionString }
+
+  - type: keyvalue
+    name: shambapay-redis
+    ipAllowList: []
+
+databases:
+  - name: shambapay-db
+    databaseName: shambapay
