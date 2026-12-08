@@ -212,3 +212,30 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
 }
+
+# Error reporting. Off unless SENTRY_DSN is set. Request bodies, cookies and user
+# details are not sent: farmer names, phones and IDs must not leave the system.
+SENTRY_DSN = env("SENTRY_DSN", "")
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    def _scrub(event, hint):
+        request = event.get("request") or {}
+        for key in ("data", "cookies", "query_string"):
+            request.pop(key, None)
+        headers = request.get("headers") or {}
+        for key in list(headers):
+            if key.lower() in ("authorization", "cookie"):
+                headers.pop(key)
+        event.pop("user", None)
+        return event
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=env("SENTRY_ENVIRONMENT", "development" if DEBUG else "production"),
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        traces_sample_rate=float(env("SENTRY_TRACES_SAMPLE_RATE", "0")),
+        before_send=_scrub,
+    )

@@ -118,6 +118,10 @@ Create the upload key once with `keytool -genkeypair -v -keystore shambapay-uplo
 cd backend && pytest
 ```
 
+Browser tests run against a running stack with demo data (Docker Compose, or the two dev servers): `cd web && npx playwright install chromium && npm run e2e`. They sign in as the accountant, draft a pay run, approve it as the owner, check the float, send it and see the mock M-Pesa results, and check the portal's Kiswahili switch. CI runs them on every push (job `e2e`). They create a pay run, so run them on a fresh database.
+
+**Error reporting.** Set `SENTRY_DSN` on the API and worker to send errors to Sentry (`SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` optional). Request bodies, cookies, query strings, auth headers and user details are stripped before anything is sent. The Android app takes its own DSN at build time (see Android). Render's health check already watches `/health/`; add an uptime monitor on that URL for alerts.
+
 45 tests cover the spec's rules, including the worked example (120.5 kg gross, 2.5 kg crates, KES 70/kg, KES 1,000 advance, KES 7,260 paid), offline sync of 20 deliveries with no duplicates, two-person pay run approval, failed payment retry, callback forgery, the PostgreSQL append-only trigger and isolation between two businesses.
 
 ---
