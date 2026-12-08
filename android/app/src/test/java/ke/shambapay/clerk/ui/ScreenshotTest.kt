@@ -2,11 +2,12 @@ package ke.shambapay.clerk.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import ke.shambapay.clerk.data.CollectionPointDto
 import ke.shambapay.clerk.data.DeliveryEntity
 import ke.shambapay.clerk.data.FarmerEntity
@@ -32,12 +33,19 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "w393dp-h851dp-xhdpi", application = Application::class)
 class ScreenshotTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
+    // Draws the screen onto a bitmap directly. Compose's captureToImage() waits for a
+    // frame-commit callback that Robolectric never sends, so it always timed out.
     private fun shoot(name: String, content: @Composable () -> Unit) {
         compose.setContent { ShambaPayTheme { content() } }
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        lateinit var bitmap: Bitmap
+        compose.runOnIdle {
+            val view = compose.activity.findViewById<View>(android.R.id.content)
+            bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            Canvas(bitmap).apply { drawColor(Color.WHITE) }.also { view.draw(it) }
+        }
         val dir = File("build/screenshots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

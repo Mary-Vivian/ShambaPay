@@ -74,7 +74,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
                 // Screenshots need Robolectric's Android jars; run them only with -Pscreenshots.
                 if (!project.hasProperty("screenshots")) it.exclude("**/ScreenshotTest*")
             }
