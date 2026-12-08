@@ -191,10 +191,25 @@ def dashboard(request):
     }
     if user.role != CLERK:
         owed = LedgerEntry.objects.filter(organization=org).aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        from apps.payments.services import latest_balance, next_pay_run_forecast
+
+        forecast = next_pay_run_forecast(org)
+        float_reading = latest_balance()
+        awaiting = deliveries.filter(status=Delivery.Status.RECORDED).aggregate(t=Sum("amount"))["t"] or Decimal("0")
         data.update(
             {
                 "farmers": Farmer.objects.filter(organization=org, status=Farmer.Status.ACTIVE).count(),
                 "total_owed": f"{owed:.2f}",
+                # Cash a pay run created today would send, for topping up the M-Pesa float.
+                "next_pay_run": {
+                    "amount": f"{forecast['amount']:.2f}",
+                    "farmers": forecast["farmers"],
+                    "carried_forward": f"{forecast['carried_forward']:.2f}",
+                    "awaiting_approval_amount": f"{awaiting:.2f}",
+                },
+                "mpesa_float": None
+                if float_reading is None
+                else {"utility_available": f"{float_reading.utility_available:.2f}", "checked_at": float_reading.checked_at},
                 "paid_30d": f"{Payment.objects.filter(organization=org, status=Payment.Status.SUCCESS, completed_at__date__gte=start).aggregate(t=Sum('amount'))['t'] or 0:.2f}",
                 "payments_by_status": {
                     r["status"]: r["n"]

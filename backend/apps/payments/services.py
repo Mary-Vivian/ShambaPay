@@ -41,6 +41,41 @@ def payable_for(farmer, period_end):
     return payable - reserved_amount(farmer), balance, by_type
 
 
+def next_pay_run_forecast(organization, period_end=None):
+    """What a pay run up to `period_end` (default today) would send now, computed with
+    grouped queries instead of one query per farmer. Same rules as create_pay_run."""
+    period_end = period_end or timezone.localdate()
+    min_payout = max(organization.min_payout, Decimal(settings.MPESA["MIN_PER_TRANSACTION"]))
+    max_payout = Decimal(settings.MPESA["MAX_PER_TRANSACTION"])
+    active = Farmer.objects.filter(organization=organization, status=Farmer.Status.ACTIVE).values("id")
+    ledger = (
+        LedgerEntry.objects.filter(organization=organization, farmer_id__in=active)
+        .values("farmer_id")
+        .annotate(
+            credits=Sum("amount", filter=Q(amount__gt=0, entry_date__lte=period_end)),
+            debits=Sum("amount", filter=Q(amount__lt=0)),
+        )
+    )
+    reserved = dict(
+        Payment.objects.filter(organization=organization, status__in=Payment.OPEN)
+        .values("farmer_id")
+        .annotate(t=Sum("amount"))
+        .values_list("farmer_id", "t")
+    )
+    zero = Decimal("0.00")
+    total, farmers, carried = zero, 0, zero
+    for row in ledger:
+        payable = (row["credits"] or zero) + (row["debits"] or zero) - reserved.get(row["farmer_id"], zero)
+        amount = min(payable, max_payout).quantize(Decimal("1"), rounding=ROUND_DOWN)
+        if amount >= min_payout:
+            total += amount
+            farmers += 1
+            carried += payable - amount
+        elif payable > 0:
+            carried += payable
+    return {"amount": total, "farmers": farmers, "carried_forward": carried, "period_end": period_end, "min_payout": min_payout}
+
+
 def create_pay_run(*, organization, user, period_start, period_end, note="", request=None):
     """Draft run: every active farmer whose payable balance up to period_end reaches the
     minimum payout gets one payment. Amounts are whole shillings (M-Pesa B2C takes
