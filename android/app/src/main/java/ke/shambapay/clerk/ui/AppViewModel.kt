@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ke.shambapay.clerk.ShambaPayApp
+import ke.shambapay.clerk.data.CollectionPointDto
 import ke.shambapay.clerk.data.DeliveryEntity
 import ke.shambapay.clerk.data.FarmerEntity
 import ke.shambapay.clerk.data.FarmerForm
@@ -33,6 +34,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val farmerCount: StateFlow<Int> = repo.farmerCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val pendingFarmers: StateFlow<List<PendingFarmerEntity>> =
         repo.pendingFarmers.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val farmerList: StateFlow<List<FarmerEntity>> = repo.farmerList.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Deliveries saved on this phone since [millis], newest first, for today's totals. */
+    fun deliveriesSince(millis: Long) = repo.deliveriesSince(millis)
+
+    private val _points = MutableStateFlow<List<CollectionPointDto>?>(null)
+    /** Collection points an owner can choose from; null until loaded. */
+    val points = _points.asStateFlow()
+
+    fun loadPoints() = viewModelScope.launch {
+        try {
+            _points.value = repo.collectionPoints()
+        } catch (e: Exception) {
+            _message.value = "Could not load collection points. Check the phone has internet and try again."
+        }
+    }
+
+    fun choosePoint(point: CollectionPointDto) = viewModelScope.launch {
+        repo.chooseCollectionPoint(point)
+        _message.value = "This phone now records for ${point.name}."
+    }
 
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
@@ -110,6 +132,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val selectedFarmer = _selectedFarmer.asStateFlow()
 
     fun consumeSelectedFarmer(): FarmerEntity? = _selectedFarmer.value.also { _selectedFarmer.value = null }
+
+    /** Start the next delivery with this farmer, e.g. picked on the Farmers tab. */
+    fun pickFarmer(farmer: FarmerEntity) {
+        _selectedFarmer.value = farmer
+    }
 
     suspend fun pendingFarmer(clientUuid: String): PendingFarmerEntity? = repo.pendingFarmer(clientUuid)
 

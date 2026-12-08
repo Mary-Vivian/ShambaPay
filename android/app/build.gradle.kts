@@ -35,6 +35,14 @@ android {
     // never from the repository. Without it, assembleRelease still builds, unsigned.
     val keystore = setting("SHAMBAPAY_KEYSTORE_FILE")?.let(::File)?.takeIf { it.exists() }
     signingConfigs {
+        // Test builds share one debug key kept in the repository, so a new test APK installs over
+        // the previous one and keeps the deliveries on the phone. It signs nothing for the Play Store.
+        getByName("debug") {
+            storeFile = file("shared-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystore != null) {
             create("release") {
                 storeFile = keystore
@@ -60,6 +68,17 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // Screenshots need Robolectric's Android jars; run them only with -Pscreenshots.
+                if (!project.hasProperty("screenshots")) it.exclude("**/ScreenshotTest*")
+            }
+        }
     }
 }
 
@@ -94,5 +113,12 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.sentry.android)
+    // Header photos, cached on the phone after the first download.
+    implementation(libs.coil.compose)
     testImplementation(libs.junit)
+    // Screenshot tests render the screens on the JVM (see ScreenshotTest).
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

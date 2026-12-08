@@ -26,8 +26,22 @@ class Repository(private val db: AppDatabase, val session: Session) {
         // A different clerk may have used this phone: start the farmer cache afresh,
         // keeping farmers registered here that have not uploaded yet.
         db.farmers().clearDownloaded()
-        session.signIn(apiUrl, r.access, r.refresh, r.user.name, r.user.collectionPoint?.name)
+        val point = r.user.collectionPoint
+        session.signIn(apiUrl, r.access, r.refresh, r.user.name, r.user.role, point?.id, point?.name)
+        // An owner has no collection point of their own. With only one in the business, use it;
+        // with several, the owner picks one under Account.
+        if (point == null) {
+            runCatching { collectionPoints() }.getOrNull()?.singleOrNull()?.let { session.setCollectionPoint(it.id, it.name) }
+        }
     }
+
+    suspend fun collectionPoints(): List<CollectionPointDto> = api().collectionPoints().results.filter { it.isActive }
+
+    suspend fun chooseCollectionPoint(point: CollectionPointDto) = session.setCollectionPoint(point.id, point.name)
+
+    val farmerList = db.farmers().list()
+
+    fun deliveriesSince(millis: Long) = db.deliveries().since(millis)
 
     /**
      * Registers a farmer on the phone, with or without signal. Returns the farmer to
@@ -98,7 +112,8 @@ class Repository(private val db: AppDatabase, val session: Session) {
         while (true) {
             val batch = db.pendingFarmers().toUpload(100)
             if (batch.isEmpty()) break
-            val response = api.syncFarmers(FarmerSyncRequest(batch.map { it.toUpload() }))
+            val point = session.current().collectionPointId
+            val response = api.syncFarmers(FarmerSyncRequest(batch.map { it.toUpload(point) }))
             for (r in response.results) {
                 val f = r.farmer
                 if (r.result in setOf("created", "duplicate", "matched") && f != null) {
@@ -116,11 +131,12 @@ class Repository(private val db: AppDatabase, val session: Session) {
         }
     }
 
-    private fun PendingFarmerEntity.toUpload() = FarmerUpload(
+    private fun PendingFarmerEntity.toUpload(point: Long?) = FarmerUpload(
         clientUuid = clientUuid, fullName = fullName, nationalId = nationalId, phone = phone, village = village, ward = ward,
         county = county, farmSizeAcres = farmSizeAcres,
         crops = crops.split(',').map { it.trim() }.filter { it.isNotEmpty() },
         groupName = groupName, consentData = consentData, consentSms = consentSms, language = language,
+        collectionPoint = point,
     )
 
     private fun FarmerDto.toEntity() = FarmerEntity(id, farmerCode, fullName, phone, collectionPoint, updatedAt)
@@ -188,7 +204,8 @@ class Repository(private val db: AppDatabase, val session: Session) {
         while (true) {
             val batch = db.deliveries().unsynced(batchSize)
             if (batch.isEmpty()) break
-            val response = api.sync(SyncRequest(batch.map { it.toUpload() }))
+            val point = session.current().collectionPointId
+            val response = api.sync(SyncRequest(batch.map { it.toUpload(point) }))
             for (r in response.results) {
                 val d = r.delivery
                 if ((r.result == "created" || r.result == "duplicate") && d != null) {
@@ -202,8 +219,9 @@ class Repository(private val db: AppDatabase, val session: Session) {
         return db.deliveries().unsynced(1000).count { it.state == SyncState.PENDING }
     }
 
-    private fun DeliveryEntity.toUpload() = DeliveryUpload(
+    private fun DeliveryEntity.toUpload(point: Long?) = DeliveryUpload(
         clientUuid = clientUuid, farmer = farmerCode, crop = crop, variety = variety, grade = grade, crateCount = crateCount,
         grossKg = grossKg, tareKg = tareKg, dryMatterPct = dryMatterPct, maturityPass = maturityPass, deliveredAt = deliveredAt,
+        collectionPoint = point,
     )
 }

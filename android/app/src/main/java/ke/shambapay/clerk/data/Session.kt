@@ -19,6 +19,10 @@ data class SessionInfo(
     val collectionPoint: String?,
     val farmersSyncedAt: String?,
     val farmersAfterId: Long?,
+    /** "clerk" or "owner"; null for sessions saved before the role was stored. */
+    val role: String? = null,
+    /** The collection point this phone records for. A clerk's comes from their account; an owner picks one. */
+    val collectionPointId: Long? = null,
 )
 
 /** Tokens and settings kept in DataStore (app-private storage). */
@@ -29,6 +33,8 @@ class Session(private val context: Context) {
         val REFRESH = stringPreferencesKey("refresh")
         val NAME = stringPreferencesKey("name")
         val POINT = stringPreferencesKey("point")
+        val POINT_ID = stringPreferencesKey("point_id")
+        val ROLE = stringPreferencesKey("role")
         val FARMERS_AT = stringPreferencesKey("farmers_synced_at")
         val FARMERS_AFTER = stringPreferencesKey("farmers_after_id")
     }
@@ -42,20 +48,31 @@ class Session(private val context: Context) {
             collectionPoint = it[K.POINT],
             farmersSyncedAt = it[K.FARMERS_AT],
             farmersAfterId = it[K.FARMERS_AFTER]?.toLongOrNull(),
+            role = it[K.ROLE],
+            collectionPointId = it[K.POINT_ID]?.toLongOrNull(),
         )
     }
 
     suspend fun current(): SessionInfo = flow.first()
 
-    suspend fun signIn(apiUrl: String, access: String, refresh: String, name: String, point: String?) {
+    suspend fun signIn(apiUrl: String, access: String, refresh: String, name: String, role: String, pointId: Long?, point: String?) {
         context.dataStore.edit {
             it[K.API] = apiUrl
             it[K.ACCESS] = access
             it[K.REFRESH] = refresh
             it[K.NAME] = name
+            it[K.ROLE] = role
             if (point != null) it[K.POINT] = point else it.remove(K.POINT)
+            if (pointId != null) it[K.POINT_ID] = pointId.toString() else it.remove(K.POINT_ID)
             it.remove(K.FARMERS_AT)
             it.remove(K.FARMERS_AFTER)
+        }
+    }
+
+    suspend fun setCollectionPoint(id: Long, name: String) {
+        context.dataStore.edit {
+            it[K.POINT_ID] = id.toString()
+            it[K.POINT] = name
         }
     }
 
@@ -80,6 +97,8 @@ class Session(private val context: Context) {
             it.remove(K.REFRESH)
             it.remove(K.NAME)
             it.remove(K.POINT)
+            it.remove(K.POINT_ID)
+            it.remove(K.ROLE)
             it.remove(K.FARMERS_AT)
             it.remove(K.FARMERS_AFTER)
         }

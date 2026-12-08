@@ -21,6 +21,9 @@ interface FarmerDao {
     @Query("SELECT COUNT(*) FROM farmers")
     fun count(): Flow<Int>
 
+    @Query("SELECT * FROM farmers ORDER BY fullName COLLATE NOCASE LIMIT 500")
+    fun list(): Flow<List<FarmerEntity>>
+
     @Query("DELETE FROM farmers WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 
@@ -84,6 +87,9 @@ interface DeliveryDao {
 
     @Query("SELECT * FROM deliveries ORDER BY createdAtMillis DESC LIMIT 200")
     fun recent(): Flow<List<DeliveryEntity>>
+
+    @Query("SELECT * FROM deliveries WHERE createdAtMillis >= :since ORDER BY createdAtMillis DESC")
+    fun since(since: Long): Flow<List<DeliveryEntity>>
 
     @Query("SELECT * FROM deliveries WHERE clientUuid = :clientUuid")
     fun watch(clientUuid: String): Flow<DeliveryEntity?>

@@ -26,7 +26,10 @@ import java.util.concurrent.TimeUnit
 data class LoginRequest(val email: String, val password: String)
 
 @Serializable
-data class CollectionPointDto(val id: Long, val name: String)
+data class CollectionPointDto(val id: Long, val name: String, @SerialName("is_active") val isActive: Boolean = true)
+
+@Serializable
+data class CollectionPointsResponse(val results: List<CollectionPointDto>)
 
 @Serializable
 data class UserDto(val name: String, val role: String, @SerialName("collection_point") val collectionPoint: CollectionPointDto? = null)
@@ -74,6 +77,8 @@ data class FarmerUpload(
     @SerialName("consent_data") val consentData: Boolean,
     @SerialName("consent_sms") val consentSms: Boolean,
     val language: String,
+    /** Sent for owners, who have no collection point of their own; the server uses a clerk's own point. */
+    @SerialName("collection_point") val collectionPoint: Long? = null,
 )
 
 @Serializable
@@ -109,6 +114,8 @@ data class DeliveryUpload(
     @SerialName("dry_matter_pct") val dryMatterPct: String? = null,
     @SerialName("maturity_pass") val maturityPass: Boolean? = null,
     @SerialName("delivered_at") val deliveredAt: String,
+    /** Sent for owners, who have no collection point of their own; the server uses a clerk's own point. */
+    @SerialName("collection_point") val collectionPoint: Long? = null,
 )
 
 @Serializable
@@ -147,6 +154,9 @@ interface ShambaApi {
 
     @POST("deliveries/sync/")
     suspend fun sync(@Body body: SyncRequest): SyncResponse
+
+    @GET("collection-points/")
+    suspend fun collectionPoints(): CollectionPointsResponse
 }
 
 private interface RefreshApi {
