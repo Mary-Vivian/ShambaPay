@@ -17,6 +17,7 @@ from apps.deliveries.models import Delivery
 from apps.farmers.models import Farmer
 from apps.ledger import services as ledger_services
 from apps.ledger.models import LedgerEntry
+from apps.notifications.messages import render
 from apps.notifications.services import queue_sms
 from apps.payments.models import Payment
 
@@ -83,7 +84,9 @@ def request_code(request):
             farmer=farmer,
             phone=farmer.mpesa_phone,
             require_consent=False,
-            message=f"{farmer.organization.sms_signature} statement code: {code}. Valid {settings.PORTAL_OTP_TTL_MINUTES} minutes. Do not share it.",
+            message=render(
+                "portal_otp", farmer, sig=farmer.organization.sms_signature, code=code, minutes=settings.PORTAL_OTP_TTL_MINUTES
+            ),
             purpose="portal_otp",
         )
     return Response({"detail": "If this number is registered, a code has been sent by SMS."})
@@ -128,6 +131,7 @@ def my_statement(request):
             "farmer": {
                 "farmer_code": farmer.farmer_code,
                 "full_name": farmer.full_name,
+                "language": farmer.language,
                 "organization": farmer.organization.name,
                 "collection_point": farmer.collection_point.name,
             },

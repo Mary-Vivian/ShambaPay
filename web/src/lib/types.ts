@@ -22,6 +22,7 @@ export interface Farmer {
   group_name: string;
   consent_data: boolean;
   consent_sms: boolean;
+  language: "en" | "sw";
   consent_at: string | null;
   status: "active" | "suspended";
   balance?: string;
@@ -115,6 +116,10 @@ export interface Payment {
   result_desc: string;
   attempts: number;
   breakdown: Record<string, string>;
+  sent_at: string | null;
+  status_checks: number;
+  last_status_check_at: string | null;
+  needs_review: boolean;
   completed_at: string | null;
 }
 

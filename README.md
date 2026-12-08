@@ -106,11 +106,21 @@ The farmer portal is at http://localhost:3000/portal/mavuno-fresh. A farmer ente
 
 Open `android/` in Android Studio (Ladybug or newer), let Gradle sync, and run on an emulator. The default server address `http://10.0.2.2:8000/api/v1/` reaches the API running on your laptop. Sign in as a clerk once with signal; after that, deliveries can be recorded in airplane mode and upload when the phone is back online. CI builds a debug APK on every push (Actions tab, artifact `shambapay-clerk-debug-apk`).
 
+**Release builds.** CI also builds a shrunk release APK and a Play Store bundle (`shambapay-clerk-release`). They are signed when the repository has these GitHub secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Two optional secrets: `SHAMBAPAY_API_URL` puts the production API address in the app so clerks do not type it, and `SHAMBAPAY_SENTRY_DSN` turns on crash reports to Sentry (no farmer names or phone numbers are sent). The version code is the CI run number. To build locally, set the same names as environment variables or in `~/.gradle/gradle.properties` (`SHAMBAPAY_KEYSTORE_FILE` points at the `.jks`), then `./gradlew bundleRelease`.
+
+Create the upload key once with `keytool -genkeypair -v -keystore shambapay-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`, keep it and its passwords outside the repository, and back it up.
+
+**Play Store internal testing.** Needs a Google Play developer account. Create the app in Play Console, turn on Play App Signing, upload the `.aab` from the CI artifact to Testing, Internal testing, and add the clerks' Google accounts as testers. Play requires a privacy policy URL and a Data safety form; the app collects farmer names, phone numbers, national IDs and delivery weights for the business's own payments.
+
 ### Tests
 
 ```bash
 cd backend && pytest
 ```
+
+Browser tests run against a running stack with demo data (Docker Compose, or the two dev servers): `cd web && npx playwright install chromium && npm run e2e`. They sign in as the accountant, draft a pay run, approve it as the owner, check the float, send it and see the mock M-Pesa results, and check the portal's Kiswahili switch. CI runs them on every push (job `e2e`). They create a pay run, so run them on a fresh database.
+
+**Error reporting.** Set `SENTRY_DSN` on the API and worker to send errors to Sentry (`SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` optional). Request bodies, cookies, query strings, auth headers and user details are stripped before anything is sent. The Android app takes its own DSN at build time (see Android). Render's health check already watches `/health/`; add an uptime monitor on that URL for alerts.
 
 45 tests cover the spec's rules, including the worked example (120.5 kg gross, 2.5 kg crates, KES 70/kg, KES 1,000 advance, KES 7,260 paid), offline sync of 20 deliveries with no duplicates, two-person pay run approval, failed payment retry, callback forgery, the PostgreSQL append-only trigger and isolation between two businesses.
 
@@ -190,9 +200,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 
 **Accounts and auth**
 - Staff sign in with **email and password**; JWT access tokens last 30 minutes, refresh tokens 7 days with rotation. Login is rate limited (20/minute).
-- The web app keeps tokens in `localStorage`. This is simple and fine for a portfolio; a production deployment should move to httpOnly cookies issued by a Next.js route handler.
+- **The web app never exposes a JWT to page scripts.** Sign-in goes through `/api/auth/login` on the Next.js server, which keeps the access and refresh tokens in httpOnly, SameSite=Lax cookies scoped to `/api` (Secure over HTTPS). Every staff API call goes to `/api/proxy/...`, which adds the token, refreshes it once on a 401, and refuses state-changing requests whose `Origin` is another site. In Docker the proxy reaches Django at `API_INTERNAL_URL` (`http://api:8000/api/v1`); elsewhere it uses `NEXT_PUBLIC_API_URL`. The farmer portal still calls the API directly with its own 12-hour, read-only token.
 - Users are deactivated, never deleted. An owner cannot deactivate themselves.
 - The Android app is for clerks (owners may also use it). Accountants are told to use the web app.
+- The phone keeps only the clerk's own collection point's active farmers. `farmers/lookup/` returns changes since the last sync in pages of 2,000, plus a `removed` list (suspended, or moved to another point) that the phone deletes. Signing in as a different user clears the cache.
+- **Rejected deliveries.** When the server rejects an uploaded delivery, the phone shows the reason in plain words. The clerk opens it, corrects the entry (same delivery, same time) and it uploads again, or deletes it; only rejected deliveries can be changed or deleted on the phone, because the server never stored them.
+- **Receipt at the scale.** After saving a delivery the phone shows a receipt the clerk can send by SMS from the phone (the phone's own SMS app, so it works without data) or share to another app, including Bluetooth thermal-printer apps that accept shared text. Before upload it carries a provisional reference and the phone's price, marked as an estimate; once uploaded it shows the server's receipt number and amount. Tapping any delivery on the home screen opens its receipt. The server's own SMS receipt is still sent after upload.
+- **Farmers can be registered offline** on the phone. Each registration carries a `client_uuid`, uploads through `farmers/sync/` before any deliveries, and a retried upload never creates a second farmer. If a farmer with the same national ID **and** phone already exists (for example registered at another point), the phone uses that farmer instead; if only one of the two matches, the registration is rejected and the clerk fixes it on the phone. Deliveries for a new farmer wait on the phone until the farmer has a code. Room migration 1 to 2 adds this; a unit test checks it against the schema Room generates.
 
 **Data model additions** (beyond the spec's twelve tables)
 - `organizations`: every table has an `organization` foreign key now, and every query is filtered by the caller's organization. This delivers the phase 3 "two businesses on one system" requirement; there is a test for it.
@@ -216,10 +230,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 - Payouts are whole shillings; cents carry forward.
 - A draft can be cancelled, which releases the reserved balances.
 - A Daraja **queue timeout** means Safaricom did not process the request, so the payment is marked failed and can be retried. A network error while sending leaves the payment as `sent` and waits for the callback, because Safaricom may have received it.
+- **Float check.** B2C pays out of the shortcode's Utility Account. Before a pay run is sent (or failed payments retried), the API requires an Account Balance answer from Safaricom less than 30 minutes old (`MPESA_BALANCE_MAX_AGE_MINUTES`; 0 turns it off) showing enough to cover the run plus payments already in progress since that reading. The pay run page has a **Check float** button; the answer arrives by callback at `mpesa/balance/result/<token>/`. The mock reports `MPESA_MOCK_BALANCE`.
+- **Lost callbacks.** If no result arrives, the payment would stay `sent` forever. A Celery beat job (every 5 minutes, run by the worker with `--beat`) sends a Daraja Transaction Status Query for every payment still `sent` 15 minutes after submission, and again every 15 minutes. `Completed` settles it as paid; `Cancelled`, `Declined`, `Expired` or `Failed` marks it failed so it can be retried; "not found" never fails a payment on its own, because the money may still have moved. After 4 checks with no final answer, or if M-Pesa reports a different amount, the payment is flagged **needs review**: the owner looks it up on the M-Pesa statement and resolves it by hand (paid, with the receipt number, or failed), which is audited. Staff can also press "Check now" on a pay run. Timings are `MPESA_STATUS_CHECK_*` settings. The mock pays phones ending `999` without sending a callback, to demonstrate this.
 - Callbacks are matched on `OriginatorConversationID` (ours, unique per attempt) and must agree with the stored `ConversationID`; duplicates are ignored. The endpoint always answers 200 so Safaricom stops retrying.
 - Advances recorded in the ledger are cash or goods already given to the farmer. Paying an advance out by M-Pesa is not built.
 
 **SMS**
+- Each farmer has an SMS language, English or Kiswahili (`language`), chosen at registration on the web or the phone. All farmer messages come from `apps/notifications/messages.py`, and a test checks that both languages use the same placeholders. The farmer portal has an English/Kiswahili switch that starts in the farmer's SMS language. The Kiswahili wording should be checked by a native speaker before going live.
 - Messages: delivery receipt, void notice, correction notice, payment statement and portal code. All are written to `sms_logs` inside the same transaction as the change and sent after commit.
 - Africa's Talking delivery reports update the log through a token-protected callback.
 

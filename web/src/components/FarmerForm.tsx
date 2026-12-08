@@ -24,6 +24,7 @@ export default function FarmerForm({ farmer, onSaved }: { farmer?: Farmer; onSav
     group_name: farmer?.group_name ?? "",
     consent_data: farmer?.consent_data ?? false,
     consent_sms: farmer?.consent_sms ?? false,
+    language: farmer?.language ?? "en",
   });
   const act = useAction();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -59,7 +60,13 @@ export default function FarmerForm({ farmer, onSaved }: { farmer?: Farmer; onSav
       <Field label="Ward" error={e.ward}><Input value={f.ward} onChange={set("ward")} /></Field>
       <Field label="Farm size (acres)" error={e.farm_size_acres}><Input type="number" step="0.01" min="0" value={f.farm_size_acres} onChange={set("farm_size_acres")} /></Field>
       <Field label="Crops" hint="Comma separated, e.g. avocado, mango" error={e.crops}><Input value={f.crops} onChange={set("crops")} /></Field>
-      <Field label="Group or cooperative" error={e.group_name} className="sm:col-span-2"><Input value={f.group_name} onChange={set("group_name")} /></Field>
+      <Field label="Group or cooperative" error={e.group_name}><Input value={f.group_name} onChange={set("group_name")} /></Field>
+      <Field label="SMS language" error={e.language}>
+        <Select value={f.language} onChange={set("language")}>
+          <option value="en">English</option>
+          <option value="sw">Kiswahili</option>
+        </Select>
+      </Field>
       <label className="flex items-start gap-2 text-sm sm:col-span-2">
         <input type="checkbox" className="mt-1" checked={f.consent_data} onChange={set("consent_data")} />
         <span>The farmer agrees that their details and deliveries are stored to calculate and make payments and to produce traceability reports for buyers.

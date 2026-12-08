@@ -1,11 +1,13 @@
-// Thin client for the Django API. Tokens live in localStorage; an expired access
-// token is refreshed once and the request retried.
+// Thin client for the Django API. Staff calls go to /api/proxy on this site, which adds
+// the JWT from an httpOnly cookie, so no token is readable by page scripts. The farmer
+// portal calls the API directly with its own short-lived, read-only token.
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1").replace(/\/$/, "");
+const STAFF_API = "/api/proxy";
 
-const ACCESS = "sp.access";
-const REFRESH = "sp.refresh";
 const USER = "sp.user";
+// Earlier versions kept tokens here; remove any left behind.
+const OLD_TOKENS = ["sp.access", "sp.refresh"];
 
 export type Role = "owner" | "clerk" | "accountant";
 
@@ -51,50 +53,39 @@ export function getUser(): Me | null {
   }
 }
 
-export function logout() {
-  store()?.removeItem(ACCESS);
-  store()?.removeItem(REFRESH);
+function forgetLocal() {
   store()?.removeItem(USER);
+  OLD_TOKENS.forEach((k) => store()?.removeItem(k));
+}
+
+/** Clears the session cookies on the server and the cached profile here. */
+export function logout() {
+  forgetLocal();
+  void fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
 }
 
 export async function login(email: string, password: string): Promise<Me> {
-  const res = await fetch(`${API_URL}/auth/login/`, {
+  const res = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, body);
-  store()?.setItem(ACCESS, body.access);
-  store()?.setItem(REFRESH, body.refresh);
+  OLD_TOKENS.forEach((k) => store()?.removeItem(k));
   store()?.setItem(USER, JSON.stringify(body.user));
   return body.user as Me;
 }
 
-async function refresh(): Promise<boolean> {
-  const token = store()?.getItem(REFRESH);
-  if (!token) return false;
-  const res = await fetch(`${API_URL}/auth/refresh/`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh: token }),
-  });
-  if (!res.ok) return false;
-  const body = await res.json();
-  store()?.setItem(ACCESS, body.access);
-  if (body.refresh) store()?.setItem(REFRESH, body.refresh);
-  return true;
-}
-
-async function raw(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
+async function raw(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  const token = store()?.getItem(ACCESS);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  const res = await fetch(path.startsWith("http") ? path : `${API_URL}${path}`, { ...init, headers });
-  if (res.status === 401 && retry && (await refresh())) return raw(path, init, false);
+  // Paginated responses carry absolute API URLs in next/previous; send those through the proxy too.
+  const rel = path.startsWith(API_URL) ? path.slice(API_URL.length) : path;
+  const res = await fetch(`${STAFF_API}${rel}`, { ...init, headers, credentials: "same-origin" });
+  // The proxy already tried the refresh token; a 401 here means the session is over.
   if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-    logout();
+    forgetLocal();
     window.location.href = "/login";
   }
   return res;
@@ -113,7 +104,7 @@ export const get = <T,>(path: string) => api<T>(path);
 export const post = <T,>(path: string, json: unknown = {}) => api<T>(path, { method: "POST", json });
 export const patch = <T,>(path: string, json: unknown) => api<T>(path, { method: "PATCH", json });
 
-/** Fetch a CSV/PDF with the JWT and hand it to the browser as a download. */
+/** Fetch a CSV/PDF through the proxy and hand it to the browser as a download. */
 export async function download(path: string, fallbackName: string) {
   const res = await raw(path);
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));

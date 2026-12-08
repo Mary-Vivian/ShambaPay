@@ -28,10 +28,19 @@ class PaymentSerializer(serializers.ModelSerializer):
             "attempts",
             "breakdown",
             "sent_at",
+            "status_checks",
+            "last_status_check_at",
+            "needs_review",
             "completed_at",
             "created_at",
         ]
         read_only_fields = fields
+
+
+class PaymentResolveSerializer(serializers.Serializer):
+    outcome = serializers.ChoiceField(choices=["success", "failed"])
+    receipt = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    reason = serializers.CharField(max_length=200)
 
 
 class PayRunSerializer(serializers.ModelSerializer):

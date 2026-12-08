@@ -18,6 +18,7 @@ data class SessionInfo(
     val userName: String?,
     val collectionPoint: String?,
     val farmersSyncedAt: String?,
+    val farmersAfterId: Long?,
 )
 
 /** Tokens and settings kept in DataStore (app-private storage). */
@@ -29,6 +30,7 @@ class Session(private val context: Context) {
         val NAME = stringPreferencesKey("name")
         val POINT = stringPreferencesKey("point")
         val FARMERS_AT = stringPreferencesKey("farmers_synced_at")
+        val FARMERS_AFTER = stringPreferencesKey("farmers_after_id")
     }
 
     val flow: Flow<SessionInfo> = context.dataStore.data.map {
@@ -39,6 +41,7 @@ class Session(private val context: Context) {
             userName = it[K.NAME],
             collectionPoint = it[K.POINT],
             farmersSyncedAt = it[K.FARMERS_AT],
+            farmersAfterId = it[K.FARMERS_AFTER]?.toLongOrNull(),
         )
     }
 
@@ -52,6 +55,7 @@ class Session(private val context: Context) {
             it[K.NAME] = name
             if (point != null) it[K.POINT] = point else it.remove(K.POINT)
             it.remove(K.FARMERS_AT)
+            it.remove(K.FARMERS_AFTER)
         }
     }
 
@@ -62,8 +66,12 @@ class Session(private val context: Context) {
         }
     }
 
-    suspend fun setFarmersSyncedAt(value: String) {
-        context.dataStore.edit { it[K.FARMERS_AT] = value }
+    /** Cursor for the next incremental farmer download: server time plus the last id on that page. */
+    suspend fun setFarmersSyncedAt(value: String, afterId: Long?) {
+        context.dataStore.edit {
+            it[K.FARMERS_AT] = value
+            if (afterId != null) it[K.FARMERS_AFTER] = afterId.toString() else it.remove(K.FARMERS_AFTER)
+        }
     }
 
     suspend fun signOut() {
@@ -73,6 +81,7 @@ class Session(private val context: Context) {
             it.remove(K.NAME)
             it.remove(K.POINT)
             it.remove(K.FARMERS_AT)
+            it.remove(K.FARMERS_AFTER)
         }
     }
 }

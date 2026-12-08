@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A leaf over a crate: produce received at a buying centre. Fits the 66dp safe zone of a 108dp adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28C68,30 76,40 74,54C66,56 58,54 54,48C50,54 42,56 34,54C32,40 40,30 54,28Z" />
+    <path
+        android:fillColor="#1F6F43"
+        android:pathData="M53,34h2v18h-2z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,60h40v4h-40zM36,66h36v14h-36z" />
+    <path
+        android:fillColor="#1F6F43"
+        android:pathData="M40,70h28v2h-28zM40,75h28v2h-28z" />
+</vector>

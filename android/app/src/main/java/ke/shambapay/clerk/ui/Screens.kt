@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -44,7 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -55,9 +60,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import ke.shambapay.clerk.data.DeliveryEntity
 import ke.shambapay.clerk.data.FarmerEntity
+import ke.shambapay.clerk.data.FarmerForm
 import ke.shambapay.clerk.data.PriceEntity
+import ke.shambapay.clerk.data.Receipt
 import ke.shambapay.clerk.data.SyncState
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -80,8 +89,27 @@ fun ShambaPayRoot(vm: AppViewModel = viewModel()) {
         } else {
             val nav = rememberNavController()
             NavHost(nav, startDestination = "home") {
-                composable("home") { HomeScreen(vm, s.userName ?: "", s.collectionPoint, onRecord = { nav.navigate("record") }) }
-                composable("record") { RecordScreen(vm, onDone = { nav.popBackStack() }) }
+                composable("home") {
+                    HomeScreen(vm, s.userName ?: "", s.collectionPoint, onRecord = { nav.navigate("record") },
+                        onFixFarmer = { nav.navigate("register?edit=$it") },
+                        onOpenDelivery = { nav.navigate("receipt/$it") })
+                }
+                composable("record?edit={edit}", arguments = listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                    val editing = entry.arguments?.getString("edit")
+                    RecordScreen(vm, editing, onDone = { nav.popBackStack() }, onRegister = { nav.navigate("register") },
+                        onSaved = {
+                            if (editing != null) nav.popBackStack() else nav.navigate("receipt/${it.clientUuid}")
+                        })
+                }
+                composable("receipt/{id}") { entry ->
+                    ReceiptScreen(vm, entry.arguments?.getString("id") ?: "", s.userName, s.collectionPoint,
+                        onNext = { nav.popBackStack() },
+                        onHome = { nav.popBackStack("home", inclusive = false) },
+                        onFix = { nav.navigate("record?edit=$it") })
+                }
+                composable("register?edit={edit}", arguments = listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                    RegisterFarmerScreen(vm, entry.arguments?.getString("edit"), onDone = { nav.popBackStack() })
+                }
             }
         }
     }
@@ -129,8 +157,12 @@ fun LoginScreen(vm: AppViewModel, defaultUrl: String) {
 }
 
 @Composable
-fun HomeScreen(vm: AppViewModel, name: String, point: String?, onRecord: () -> Unit) {
+fun HomeScreen(
+    vm: AppViewModel, name: String, point: String?, onRecord: () -> Unit, onFixFarmer: (String) -> Unit,
+    onOpenDelivery: (String) -> Unit,
+) {
     val recent by vm.recent.collectAsState()
+    val newFarmers by vm.pendingFarmers.collectAsState()
     val unsynced by vm.unsynced.collectAsState()
     val farmers by vm.farmerCount.collectAsState()
     val host = remember { SnackbarHostState() }
@@ -161,25 +193,42 @@ fun HomeScreen(vm: AppViewModel, name: String, point: String?, onRecord: () -> U
                     }
                 }
             }
+            if (newFarmers.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("New farmers not uploaded yet", style = MaterialTheme.typography.labelMedium)
+                        newFarmers.forEach { f ->
+                            if (f.state == SyncState.ERROR) {
+                                Column(Modifier.fillMaxWidth().clickable { onFixFarmer(f.clientUuid) }) {
+                                    Text("${f.fullName} · rejected, tap to fix", color = Color(0xFFC62828), fontWeight = FontWeight.Medium)
+                                    f.error?.let { Text(it, color = Color(0xFFC62828), style = MaterialTheme.typography.bodySmall) }
+                                }
+                            } else {
+                                Text("${f.fullName} · ${f.phone}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
             if (recent.isEmpty()) {
                 Text("No deliveries yet. Tap + to record one.", Modifier.padding(16.dp))
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(recent, key = { it.clientUuid }) { d -> DeliveryRow(d); HorizontalDivider() }
+                items(recent, key = { it.clientUuid }) { d -> DeliveryRow(d) { onOpenDelivery(d.clientUuid) }; HorizontalDivider() }
             }
         }
     }
 }
 
 @Composable
-private fun DeliveryRow(d: DeliveryEntity) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+private fun DeliveryRow(d: DeliveryEntity, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${d.farmerCode} · ${d.farmerName}", fontWeight = FontWeight.Medium)
+            Text("${d.farmerCode.ifEmpty { "New farmer" }} · ${d.farmerName}", fontWeight = FontWeight.Medium)
             val (text, color) = when (d.state) {
                 SyncState.SYNCED -> (d.receiptNo ?: "Uploaded") to Leaf
-                SyncState.PENDING -> "Not uploaded" to Color(0xFFB26A00)
-                SyncState.ERROR -> "Rejected" to Color(0xFFC62828)
+                SyncState.PENDING -> (if (d.farmerCode.isEmpty()) "Waits for farmer" else "Not uploaded") to Color(0xFFB26A00)
+                SyncState.ERROR -> "Rejected, tap to fix" to Color(0xFFC62828)
             }
             Text(text, color = color, style = MaterialTheme.typography.labelLarge)
         }
@@ -191,7 +240,7 @@ private fun DeliveryRow(d: DeliveryEntity) {
 }
 
 @Composable
-fun RecordScreen(vm: AppViewModel, onDone: () -> Unit) {
+fun RecordScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit, onRegister: () -> Unit, onSaved: (DeliveryEntity) -> Unit) {
     val prices by vm.prices.collectAsState()
     val results by vm.farmerResults.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -208,6 +257,17 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit) {
     Messages(vm, host)
 
     LaunchedEffect(query) { vm.searchFarmers(query) }
+    // Coming back from registering a new farmer: record their delivery straight away.
+    val justRegistered by vm.selectedFarmer.collectAsState()
+    LaunchedEffect(justRegistered) { vm.consumeSelectedFarmer()?.let { farmer = it } }
+    // Fixing a rejected delivery: start from what was entered.
+    LaunchedEffect(editing) {
+        val d = editing?.let { vm.deliveryOnce(it) } ?: return@LaunchedEffect
+        farmer = vm.farmerFor(d) ?: FarmerEntity(0, d.farmerCode, d.farmerName, "", 0, "", d.farmerClientUuid)
+        crop = d.crop; variety = d.variety; grade = d.grade
+        crates = d.crateCount.toString(); gross = d.grossKg; tare = d.tareKg
+        dryMatter = d.dryMatterPct ?: ""; maturity = d.maturityPass
+    }
 
     val price: PriceEntity? = prices.firstOrNull { it.crop == crop && it.variety == variety && it.grade == grade }
     val grossKg = gross.toBigDecimalOrNull()
@@ -218,7 +278,10 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit) {
     val valid = farmer != null && price != null && net != null && net > BigDecimal.ZERO && (!isAvocado || (dm != null && maturity != null))
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Record delivery") }, navigationIcon = { TextButton(onClick = onDone) { Text("Back") } }) },
+        topBar = {
+            TopAppBar(title = { Text(if (editing == null) "Record delivery" else "Fix rejected delivery") },
+                navigationIcon = { TextButton(onClick = onDone) { Text("Back") } })
+        },
         snackbarHost = { SnackbarHost(host) },
     ) { pad ->
         Column(
@@ -229,11 +292,15 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit) {
             if (f == null) {
                 OutlinedTextField(query, { query = it }, label = { Text("Farmer code, phone or name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 results.forEach { r ->
-                    Text("${r.farmerCode} · ${r.fullName} · ${r.phone}", Modifier.fillMaxWidth().clickable { farmer = r }.padding(vertical = 8.dp))
+                    Text("${r.farmerCode.ifEmpty { "New" }} · ${r.fullName} · ${r.phone}", Modifier.fillMaxWidth().clickable { farmer = r }.padding(vertical = 8.dp))
                 }
+                if (query.length >= 3 && results.isEmpty()) {
+                    Text("No farmer on this phone matches. Register them if they are new.", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(onClick = onRegister, modifier = Modifier.fillMaxWidth()) { Text("Register a new farmer") }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${f.farmerCode} · ${f.fullName}", fontWeight = FontWeight.SemiBold)
+                    Text("${f.farmerCode.ifEmpty { "New farmer" }} · ${f.fullName}", fontWeight = FontWeight.SemiBold)
                     TextButton(onClick = { farmer = null }) { Text("Change") }
                 }
             }
@@ -291,14 +358,153 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit) {
                 onClick = {
                     val ff = farmer ?: return@Button
                     val pp = price ?: return@Button
-                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null) {
+                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null,
+                        editing = editing) { saved ->
                         farmer = null; query = ""; gross = ""; tare = ""; crates = ""; dryMatter = ""; maturity = null
+                        onSaved(saved)
                     }
                 },
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save delivery") }
+            ) { Text(if (editing == null) "Save delivery" else "Save and upload again") }
             OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
         }
+    }
+}
+
+@Composable
+fun RegisterFarmerScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit) {
+    var form by remember { mutableStateOf(FarmerForm()) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    var rejected by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(editing) {
+        if (editing != null) vm.pendingFarmer(editing)?.let { form = FarmerForm.from(it); rejected = it.error }
+    }
+    val errors = form.errors()
+    val host = remember { SnackbarHostState() }
+    Messages(vm, host)
+
+    @Composable
+    fun field(label: String, key: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+        val err = errors[key]?.takeIf { showErrors }
+        OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            isError = err != null, supportingText = if (err != null) { { Text(err) } } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(if (editing == null) "Register farmer" else "Fix registration") },
+                navigationIcon = { TextButton(onClick = onDone) { Text("Back") } })
+        },
+        snackbarHost = { SnackbarHost(host) },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rejected?.let { Text("The server rejected this registration: $it", color = Color(0xFFC62828)) }
+            Text("Works without signal. The farmer gets a code when the phone uploads.", style = MaterialTheme.typography.bodySmall)
+            field("Full name", "fullName", form.fullName) { form = form.copy(fullName = it) }
+            field("National ID", "nationalId", form.nationalId, KeyboardType.Number) { form = form.copy(nationalId = it) }
+            field("M-Pesa phone", "phone", form.phone, KeyboardType.Phone) { form = form.copy(phone = it) }
+            field("Village", "village", form.village) { form = form.copy(village = it) }
+            field("Ward", "ward", form.ward) { form = form.copy(ward = it) }
+            field("County", "county", form.county) { form = form.copy(county = it) }
+            field("Farm size (acres)", "farmSizeAcres", form.farmSizeAcres, KeyboardType.Decimal) { form = form.copy(farmSizeAcres = it) }
+            field("Crops, separated by commas", "crops", form.crops) { form = form.copy(crops = it) }
+            field("Group or cooperative", "groupName", form.groupName) { form = form.copy(groupName = it) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = form.consentData, onCheckedChange = { form = form.copy(consentData = it) })
+                Text("The farmer agrees that the business keeps their details and delivery records to pay them (required).",
+                    style = MaterialTheme.typography.bodySmall, color = if (showErrors && !form.consentData) Color(0xFFC62828) else Color.Unspecified)
+            }
+            Text("SMS language", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = form.language == "en", onClick = { form = form.copy(language = "en") }, label = { Text("English") })
+                FilterChip(selected = form.language == "sw", onClick = { form = form.copy(language = "sw") }, label = { Text("Kiswahili") })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = form.consentSms, onCheckedChange = { form = form.copy(consentSms = it) })
+                Text("The farmer agrees to receive SMS receipts and payment statements.", style = MaterialTheme.typography.bodySmall)
+            }
+            Button(
+                onClick = {
+                    showErrors = true
+                    if (errors.isEmpty()) vm.registerFarmer(form, editing) { onDone() }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (editing == null) "Save and record delivery" else "Save and upload again") }
+        }
+    }
+}
+
+@Composable
+fun ReceiptScreen(
+    vm: AppViewModel, clientUuid: String, clerk: String?, point: String?, onNext: () -> Unit, onHome: () -> Unit,
+    onFix: (String) -> Unit,
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    val delivery by remember(clientUuid) { vm.delivery(clientUuid) }.collectAsState(initial = null)
+    val d = delivery
+    var phone by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(d?.farmerCode, d?.farmerClientUuid) { if (d != null) phone = vm.farmerPhone(d) }
+    val context = LocalContext.current
+    val text = d?.let { Receipt.text(it, clerk, point) } ?: ""
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Receipt") }, navigationIcon = { TextButton(onClick = onHome) { Text("Home") } }) }) { pad ->
+        Column(
+            Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (d == null) {
+                Text("Loading…")
+                return@Column
+            }
+            if (d.state == SyncState.ERROR) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("The server rejected this delivery", color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                        Text(d.error ?: "No reason given.", style = MaterialTheme.typography.bodyMedium)
+                        Text("Fix the entry and it uploads again, or delete it if it should not be recorded.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onFix(d.clientUuid) }) { Text("Fix and upload again") }
+                            OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                        }
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) { Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+            if (d.receiptNo == null) {
+                Text("Show this to the farmer now. The official SMS receipt with the receipt number follows when the phone uploads.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Button(
+                onClick = {
+                    val to = phone?.let { "+$it" } ?: ""
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$to")).putExtra("sms_body", text)
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (phone != null) "Send by SMS to +$phone" else "Send by SMS") }
+            OutlinedButton(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    runCatching { context.startActivity(Intent.createChooser(send, "Share receipt")) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Share or print") }
+            Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) { Text("Next delivery") }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this delivery?") },
+            text = { Text("It was never accepted by the server, so nothing is lost there. This cannot be undone on the phone.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteRejected(clientUuid) { onHome() } }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
+        )
     }
 }

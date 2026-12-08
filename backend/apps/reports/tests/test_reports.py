@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -46,3 +47,23 @@ def test_audit_log_records_actions(api, org, clerk, accountant, owner, farmer, p
     r = api(owner).get("/api/v1/audit-logs/", {"entity": "deliveries"})
     actions = {row["action"] for row in r.data["results"]}
     assert {"create", "approve"} <= actions
+
+
+@pytest.mark.django_db
+def test_dashboard_forecasts_the_next_pay_run(api, org, clerk, accountant, owner, farmer, prices):
+    from apps.payments import services as psvc
+
+    deliver(org, clerk, accountant, farmer)  # 8,260 approved
+    lsvc.add_manual_entry(
+        organization=org, user=accountant, farmer=farmer, entry_type="advance", amount=Decimal("1000"), reason="Seedlings"
+    )
+    data = api(owner).get("/api/v1/reports/dashboard/").data
+    assert data["next_pay_run"]["amount"] == "7260.00" and data["next_pay_run"]["farmers"] == 1
+    # Matches what a real pay run would send.
+    run = psvc.create_pay_run(
+        organization=org, user=accountant, period_start=timezone.localdate() - timedelta(days=7), period_end=timezone.localdate()
+    )
+    assert run.total == Decimal("7260.00")
+    # Money in the open draft is reserved, so nothing more is forecast.
+    assert api(owner).get("/api/v1/reports/dashboard/").data["next_pay_run"]["amount"] == "0.00"
+    assert "next_pay_run" not in api(clerk).get("/api/v1/reports/dashboard/").data

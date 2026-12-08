@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 
 import { Alert, Badge, Card, PageHeader, Stat } from "@/components/ui";
 import { get } from "@/lib/api";
-import { kes, kg, label } from "@/lib/format";
+import { dateTime, kes, kg, label } from "@/lib/format";
 import { useLoad, useMe } from "@/lib/hooks";
 
 interface Dashboard {
@@ -19,6 +19,8 @@ interface Dashboard {
   paid_30d?: string;
   payments_by_status?: Record<string, number>;
   open_pay_runs?: number;
+  next_pay_run?: { amount: string; farmers: number; carried_forward: string; awaiting_approval_amount: string };
+  mpesa_float?: { utility_available: string; checked_at: string } | null;
 }
 
 export default function DashboardPage() {
@@ -47,6 +49,23 @@ export default function DashboardPage() {
               </>
             )}
           </div>
+
+          {data.next_pay_run && (() => {
+            const need = Number(data.next_pay_run.amount);
+            const float = data.mpesa_float ? Number(data.mpesa_float.utility_available) : null;
+            const short = float !== null && float < need;
+            return (
+              <Card title="Cash for the next pay run" className="mb-6">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <Stat label="A pay run today would send" value={kes(data.next_pay_run.amount)} hint={`${data.next_pay_run.farmers} farmers at or above the minimum`} />
+                  <Stat label="Carried forward" value={kes(data.next_pay_run.carried_forward)} hint="Small balances and cents" />
+                  <Stat label="Awaiting approval" value={kes(data.next_pay_run.awaiting_approval_amount)} hint="Payable once deliveries are approved" />
+                  <Stat label="M-Pesa float" value={float === null ? "Not checked" : kes(float)}
+                    hint={data.mpesa_float ? <span className={short ? "text-red-600" : undefined}>{short ? `Short by ${kes(need - float!)} · ` : ""}checked {dateTime(data.mpesa_float.checked_at)}</span> : "Check it on a pay run page"} />
+                </div>
+              </Card>
+            );
+          })()}
 
           <div className="grid gap-4 lg:grid-cols-3">
             <Card title="Net kg received, last 30 days" className="lg:col-span-2">
