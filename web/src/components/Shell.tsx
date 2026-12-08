@@ -32,9 +32,10 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const u = getUser();
-    if (!u) router.replace("/login");
+    // Signed-out visitors to the home page see the public landing page; any other staff page asks them to sign in.
+    if (!u) router.replace(path === "/" ? "/welcome" : "/login");
     else setMe(u);
-  }, [router]);
+  }, [router, path]);
 
   useEffect(() => setOpen(false), [path]);
 
