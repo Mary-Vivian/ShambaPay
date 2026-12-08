@@ -225,6 +225,7 @@ The spec left these open. Each choice below is implemented and can be changed.
 - Advances recorded in the ledger are cash or goods already given to the farmer. Paying an advance out by M-Pesa is not built.
 
 **SMS**
+- Each farmer has an SMS language, English or Kiswahili (`language`), chosen at registration on the web or the phone. All farmer messages come from `apps/notifications/messages.py`, and a test checks that both languages use the same placeholders. The farmer portal has an English/Kiswahili switch that starts in the farmer's SMS language. The Kiswahili wording should be checked by a native speaker before going live.
 - Messages: delivery receipt, void notice, correction notice, payment statement and portal code. All are written to `sms_logs` inside the same transaction as the change and sent after commit.
 - Africa's Talking delivery reports update the log through a token-protected callback.
 

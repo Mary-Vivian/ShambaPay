@@ -10,6 +10,7 @@ from apps.accounts.exceptions import BusinessRuleError
 from apps.accounts.models import Sequence
 from apps.common.money import kes, q2
 from apps.ledger.models import LedgerEntry
+from apps.notifications.messages import render
 from apps.notifications.services import queue_sms
 from apps.pricing.models import price_for
 
@@ -33,10 +34,16 @@ def next_receipt_no(organization, when):
 def receipt_sms(delivery):
     when = timezone.localtime(delivery.delivered_at).strftime("%d/%m %H:%M")
     crop = " ".join(filter(None, [_label(delivery.variety), _label(delivery.crop)]))
-    return (
-        f"{delivery.organization.sms_signature} receipt {delivery.receipt_no} {when}: "
-        f"{crop} {_label(delivery.grade)}, {delivery.net_kg} kg x {delivery.price_per_kg} = {kes(delivery.amount)}. "
-        f"Payable after approval."
+    return render(
+        "delivery_receipt",
+        delivery.farmer,
+        sig=delivery.organization.sms_signature,
+        no=delivery.receipt_no,
+        when=when,
+        produce=f"{crop} {_label(delivery.grade)}",
+        kg=delivery.net_kg,
+        price=delivery.price_per_kg,
+        amount=kes(delivery.amount),
     )
 
 
@@ -197,7 +204,13 @@ def void_delivery(*, delivery, user, reason, request=None):
             organization=delivery.organization,
             farmer=delivery.farmer,
             phone=delivery.farmer.mpesa_phone,
-            message=f"{delivery.organization.sms_signature}: receipt {delivery.receipt_no} was cancelled. Reason: {reason[:80]}",
+            message=render(
+                "delivery_void",
+                delivery.farmer,
+                sig=delivery.organization.sms_signature,
+                no=delivery.receipt_no,
+                reason=reason[:80],
+            ),
             purpose="delivery_void",
             ref=("delivery", delivery.id),
         )
@@ -247,9 +260,14 @@ def adjust_delivery(*, delivery, user, reason, kg_delta=None, amount_delta=None,
             organization=delivery.organization,
             farmer=delivery.farmer,
             phone=delivery.farmer.mpesa_phone,
-            message=(
-                f"{delivery.organization.sms_signature}: correction on {delivery.receipt_no}: "
-                f"{kg_delta:+} kg, {sign}{kes(abs(amount))}. Reason: {reason[:60]}"
+            message=render(
+                "delivery_adjustment",
+                delivery.farmer,
+                sig=delivery.organization.sms_signature,
+                no=delivery.receipt_no,
+                kg=f"{kg_delta:+}",
+                amount=f"{sign}{kes(abs(amount))}",
+                reason=reason[:60],
             ),
             purpose="delivery_adjustment",
             ref=("delivery", delivery.id),

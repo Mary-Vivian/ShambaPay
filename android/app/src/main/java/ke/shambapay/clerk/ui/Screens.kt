@@ -402,6 +402,11 @@ fun RegisterFarmerScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit)
                 Text("The farmer agrees that the business keeps their details and delivery records to pay them (required).",
                     style = MaterialTheme.typography.bodySmall, color = if (showErrors && !form.consentData) Color(0xFFC62828) else Color.Unspecified)
             }
+            Text("SMS language", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = form.language == "en", onClick = { form = form.copy(language = "en") }, label = { Text("English") })
+                FilterChip(selected = form.language == "sw", onClick = { form = form.copy(language = "sw") }, label = { Text("Kiswahili") })
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = form.consentSms, onCheckedChange = { form = form.copy(consentSms = it) })
                 Text("The farmer agrees to receive SMS receipts and payment statements.", style = MaterialTheme.typography.bodySmall)

@@ -22,6 +22,7 @@ export interface Farmer {
   group_name: string;
   consent_data: boolean;
   consent_sms: boolean;
+  language: "en" | "sw";
   consent_at: string | null;
   status: "active" | "suspended";
   balance?: string;

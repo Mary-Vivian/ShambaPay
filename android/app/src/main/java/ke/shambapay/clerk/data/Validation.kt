@@ -28,6 +28,8 @@ data class FarmerForm(
     val groupName: String = "",
     val consentData: Boolean = false,
     val consentSms: Boolean = false,
+    /** SMS language: "en" or "sw". */
+    val language: String = "en",
 ) {
     /** Field name to message; empty when the form can be saved. */
     fun errors(): Map<String, String> = buildMap {
@@ -44,7 +46,7 @@ data class FarmerForm(
     companion object {
         fun from(p: PendingFarmerEntity) = FarmerForm(
             p.fullName, p.nationalId, p.phone, p.village, p.ward, p.county, p.farmSizeAcres ?: "", p.crops, p.groupName,
-            p.consentData, p.consentSms,
+            p.consentData, p.consentSms, p.language,
         )
     }
 }

@@ -73,6 +73,7 @@ data class FarmerUpload(
     @SerialName("group_name") val groupName: String,
     @SerialName("consent_data") val consentData: Boolean,
     @SerialName("consent_sms") val consentSms: Boolean,
+    val language: String,
 )
 
 @Serializable

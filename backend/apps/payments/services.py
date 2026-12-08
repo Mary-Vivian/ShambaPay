@@ -13,6 +13,7 @@ from apps.accounts.exceptions import BusinessRuleError
 from apps.common.money import kes
 from apps.farmers.models import Farmer
 from apps.ledger.models import LedgerEntry
+from apps.notifications.messages import render
 from apps.notifications.services import queue_sms
 
 from .models import MpesaBalance, Payment, PaymentAttempt, PayRun
@@ -567,10 +568,17 @@ def _send_payment_sms(p):
     b = p.breakdown or {}
     credits = Decimal(b.get("delivery_credit", "0")) + Decimal(b.get("adjustment", "0"))
     deductions = Decimal(b.get("deduction", "0")) + Decimal(b.get("advance", "0"))
-    msg = (
-        f"{p.organization.sms_signature}: {kes(p.amount)} paid to M-Pesa {p.phone}, ref {p.mpesa_receipt}. "
-        f"To {run.period_end:%d/%m}: produce {kes(credits)}, deductions {kes(abs(deductions))}. "
-        f"Balance now {kes(balance(p.farmer))}."
+    msg = render(
+        "payment_statement",
+        p.farmer,
+        sig=p.organization.sms_signature,
+        amount=kes(p.amount),
+        phone=p.phone,
+        ref=p.mpesa_receipt,
+        date=f"{run.period_end:%d/%m}",
+        credits=kes(credits),
+        deductions=kes(abs(deductions)),
+        balance=kes(balance(p.farmer)),
     )
     queue_sms(
         organization=p.organization,

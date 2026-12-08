@@ -36,7 +36,8 @@ class MigrationSchemaTest {
         for ((table, column) in listOf("farmers" to "clientUuid", "deliveries" to "farmerClientUuid", "deliveries" to "estimatedPricePerKg")) {
             val field = entity(table)["fields"]!!.jsonArray.map { it.jsonObject }.first { it["columnName"]!!.jsonPrimitive.content == column }
             assertEquals("TEXT", field["affinity"]!!.jsonPrimitive.content)
-            assertEquals(false, field["notNull"]!!.jsonPrimitive.boolean)
+            // Newer Room versions leave "notNull" out of the schema file when it is false.
+            assertEquals(false, field["notNull"]?.jsonPrimitive?.boolean ?: false)
             assertTrue(MIGRATION_1_2_SQL.contains("ALTER TABLE `$table` ADD COLUMN `$column` TEXT"))
         }
     }

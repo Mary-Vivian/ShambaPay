@@ -58,6 +58,7 @@ class Repository(private val db: AppDatabase, val session: Session) {
             groupName = form.groupName.trim(),
             consentData = form.consentData,
             consentSms = form.consentSms,
+            language = if (form.language == "sw") "sw" else "en",
             createdAtMillis = previous?.createdAtMillis ?: now,
         )
         val local = FarmerEntity(
@@ -112,7 +113,7 @@ class Repository(private val db: AppDatabase, val session: Session) {
         clientUuid = clientUuid, fullName = fullName, nationalId = nationalId, phone = phone, village = village, ward = ward,
         county = county, farmSizeAcres = farmSizeAcres,
         crops = crops.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-        groupName = groupName, consentData = consentData, consentSms = consentSms,
+        groupName = groupName, consentData = consentData, consentSms = consentSms, language = language,
     )
 
     private fun FarmerDto.toEntity() = FarmerEntity(id, farmerCode, fullName, phone, collectionPoint, updatedAt)

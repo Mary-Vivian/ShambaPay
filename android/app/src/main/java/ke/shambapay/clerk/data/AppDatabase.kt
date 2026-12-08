@@ -36,7 +36,8 @@ const val PENDING_FARMERS_CREATE_SQL =
     "CREATE TABLE IF NOT EXISTS `pending_farmers` (`clientUuid` TEXT NOT NULL, `fullName` TEXT NOT NULL, " +
         "`nationalId` TEXT NOT NULL, `phone` TEXT NOT NULL, `village` TEXT NOT NULL, `ward` TEXT NOT NULL, " +
         "`county` TEXT NOT NULL, `farmSizeAcres` TEXT, `crops` TEXT NOT NULL, `groupName` TEXT NOT NULL, " +
-        "`consentData` INTEGER NOT NULL, `consentSms` INTEGER NOT NULL, `createdAtMillis` INTEGER NOT NULL, " +
+        "`consentData` INTEGER NOT NULL, `consentSms` INTEGER NOT NULL, `language` TEXT NOT NULL, " +
+        "`createdAtMillis` INTEGER NOT NULL, " +
         "`state` TEXT NOT NULL, `error` TEXT, `attempts` INTEGER NOT NULL, PRIMARY KEY(`clientUuid`))"
 
 @Database(

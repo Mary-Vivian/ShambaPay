@@ -37,6 +37,7 @@ data class PendingFarmerEntity(
     val groupName: String,
     val consentData: Boolean,
     val consentSms: Boolean,
+    val language: String,
     val createdAtMillis: Long,
     val state: SyncState = SyncState.PENDING,
     val error: String? = null,
