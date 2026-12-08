@@ -161,3 +161,51 @@ def status_timeout(request, token):
     _check_token(token)
     services.handle_status_result(_body(request), kind="timeout")
     return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["GET", "POST"])
+def mpesa_balance(request):
+    """GET: latest float reading. POST: ask Safaricom again (owner, accountant)."""
+    if request.user.role not in (OWNER, ACCOUNTANT):
+        return Response({"detail": "Only the owner or accountant can see the M-Pesa float."}, status=403)
+    if request.method == "POST":
+        row = services.request_balance_check(user=request.user, request=request)
+        return Response(_balance_data(row, services.latest_balance()), status=202)
+    return Response(_balance_data(None, services.latest_balance()))
+
+
+def _balance_data(pending, latest):
+    def one(b):
+        if b is None:
+            return None
+        return {
+            "utility_available": None if b.utility_available is None else str(b.utility_available),
+            "working_available": None if b.working_available is None else str(b.working_available),
+            "checked_at": b.checked_at,
+            "requested_at": b.requested_at,
+            "result_desc": b.result_desc,
+        }
+
+    return {
+        "latest": one(latest),
+        "request": one(pending),
+        "max_age_minutes": settings.MPESA["BALANCE_MAX_AGE_MINUTES"],
+    }
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def balance_result(request, token):
+    _check_token(token)
+    services.handle_balance_result(_body(request), kind="result")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def balance_timeout(request, token):
+    _check_token(token)
+    services.handle_balance_result(_body(request), kind="timeout")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})

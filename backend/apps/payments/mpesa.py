@@ -46,6 +46,33 @@ def status_callback_urls():
     )
 
 
+def balance_callback_urls():
+    cfg = settings.MPESA
+    base = cfg["CALLBACK_BASE_URL"].rstrip("/")
+    token = cfg["CALLBACK_TOKEN"]
+    return (
+        f"{base}/api/v1/mpesa/balance/result/{token}/",
+        f"{base}/api/v1/mpesa/balance/timeout/{token}/",
+    )
+
+
+def parse_account_balance(value):
+    """'Working Account|KES|46713.00|46713.00|0.00|0.00&Utility Account|KES|228037.00|...'
+    -> {"Working Account": Decimal("46713.00"), "Utility Account": Decimal("228037.00")}.
+    The third field of each account is the available amount."""
+    from decimal import Decimal, InvalidOperation
+
+    out = {}
+    for part in str(value or "").split("&"):
+        fields = part.split("|")
+        if len(fields) >= 3:
+            try:
+                out[fields[0].strip()] = Decimal(fields[2].strip())
+            except InvalidOperation:
+                continue
+    return out
+
+
 def _parse_submit(resp):
     try:
         data = resp.json()
@@ -145,6 +172,31 @@ class DarajaClient:
             return SubmitResult(accepted=False, definitive=False, description=f"network: {exc}"[:255])
         return _parse_submit(resp)
 
+    def account_balance(self, *, query_ocid):
+        """Account Balance query for the shortcode. The answer arrives at the balance ResultURL."""
+        result_url, timeout_url = balance_callback_urls()
+        body = {
+            "Initiator": self.cfg["INITIATOR_NAME"],
+            "SecurityCredential": self.cfg["SECURITY_CREDENTIAL"],
+            "CommandID": "AccountBalance",
+            "PartyA": self.cfg["SHORTCODE"],
+            "IdentifierType": "4",
+            "Remarks": "Float check before pay run",
+            "QueueTimeOutURL": timeout_url,
+            "ResultURL": result_url,
+            "OriginatorConversationID": query_ocid,
+        }
+        try:
+            resp = requests.post(
+                f"{self.base}/mpesa/accountbalance/v1/query",
+                json=body,
+                headers={"Authorization": f"Bearer {self.token()}"},
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return SubmitResult(accepted=False, definitive=False, description=f"network: {exc}"[:255])
+        return _parse_submit(resp)
+
 
 class MockClient:
     """Accepts every request and schedules a fake result callback. A phone ending in
@@ -169,6 +221,15 @@ class MockClient:
             description="Accept the service request successfully.",
             raw={"mock": True},
         )
+
+    def account_balance(self, *, query_ocid):
+        conversation_id = f"AG_MOCKB_{uuid.uuid4().hex[:16]}"
+        from .tasks import mock_balance_callback
+
+        mock_balance_callback.apply_async(
+            args=[query_ocid, conversation_id], countdown=settings.MPESA["MOCK_CALLBACK_DELAY_SECONDS"]
+        )
+        return SubmitResult(accepted=True, conversation_id=conversation_id, response_code="0", raw={"mock": True})
 
     def transaction_status(self, *, query_ocid, original_ocid, phone, amount, receipt=""):
         conversation_id = f"AG_MOCKQ_{uuid.uuid4().hex[:16]}"
@@ -229,6 +290,28 @@ def build_mock_status_result(query_ocid, conversation_id, original_ocid, phone, 
                     {"Key": "Amount", "Value": float(amount)},
                     {"Key": "OriginatorConversationID", "Value": original_ocid},
                     {"Key": "DebitPartyName", "Value": "600000 - Mock Aggregator"},
+                ]
+            },
+        }
+    }
+
+
+def build_mock_balance_result(query_ocid, conversation_id):
+    utility = settings.MPESA["MOCK_BALANCE"]
+    return {
+        "Result": {
+            "ResultType": 0,
+            "ResultCode": 0,
+            "ResultDesc": "The service request is processed successfully.",
+            "OriginatorConversationID": query_ocid,
+            "ConversationID": conversation_id,
+            "ResultParameters": {
+                "ResultParameter": [
+                    {
+                        "Key": "AccountBalance",
+                        "Value": f"Working Account|KES|0.00|0.00|0.00|0.00&Utility Account|KES|{utility}|{utility}|0.00|0.00",
+                    },
+                    {"Key": "BOCompletedTime", "Value": 20261208120000},
                 ]
             },
         }

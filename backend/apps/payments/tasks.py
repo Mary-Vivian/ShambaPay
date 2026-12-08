@@ -1,7 +1,7 @@
 from celery import shared_task
 
 from . import services
-from .mpesa import build_mock_result, build_mock_status_result
+from .mpesa import build_mock_balance_result, build_mock_result, build_mock_status_result
 
 
 @shared_task(bind=True, max_retries=5, default_retry_delay=30)
@@ -25,3 +25,8 @@ def mock_status_callback(query_ocid, conversation_id, original_ocid, phone, amou
     services.handle_status_result(
         build_mock_status_result(query_ocid, conversation_id, original_ocid, phone, amount), kind="result"
     )
+
+
+@shared_task
+def mock_balance_callback(query_ocid, conversation_id):
+    services.handle_balance_result(build_mock_balance_result(query_ocid, conversation_id), kind="result")

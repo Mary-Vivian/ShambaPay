@@ -182,6 +182,10 @@ MPESA = {
     "STATUS_CHECK_AFTER_MINUTES": int(env("MPESA_STATUS_CHECK_AFTER_MINUTES", "15")),
     "STATUS_CHECK_INTERVAL_MINUTES": int(env("MPESA_STATUS_CHECK_INTERVAL_MINUTES", "15")),
     "STATUS_CHECK_MAX": int(env("MPESA_STATUS_CHECK_MAX", "4")),
+    # Before a pay run is sent, require an Account Balance answer no older than this that
+    # shows enough in the Utility Account (B2C pays from it). Set 0 to switch the check off.
+    "BALANCE_MAX_AGE_MINUTES": int(env("MPESA_BALANCE_MAX_AGE_MINUTES", "30")),
+    "MOCK_BALANCE": env("MPESA_MOCK_BALANCE", "1000000.00"),
 }
 
 # SMS (Africa's Talking). SMS_PROVIDER=console logs messages instead of sending.

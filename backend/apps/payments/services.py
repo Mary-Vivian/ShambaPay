@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal
 
@@ -14,7 +15,7 @@ from apps.farmers.models import Farmer
 from apps.ledger.models import LedgerEntry
 from apps.notifications.services import queue_sms
 
-from .models import Payment, PaymentAttempt, PayRun
+from .models import MpesaBalance, Payment, PaymentAttempt, PayRun
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +123,89 @@ def cancel_pay_run(*, pay_run, user, reason, request=None):
     return run
 
 
+# --- M-Pesa float (Utility Account) ---------------------------------------------------
+
+
+def latest_balance():
+    return (
+        MpesaBalance.objects.filter(
+            shortcode=settings.MPESA["SHORTCODE"], checked_at__isnull=False, utility_available__isnull=False
+        )
+        .order_by("-checked_at")
+        .first()
+    )
+
+
+def request_balance_check(*, user=None, request=None):
+    """Ask Safaricom for the shortcode's balances. The answer arrives by callback."""
+    from .mpesa import get_client
+
+    row = MpesaBalance.objects.create(
+        shortcode=settings.MPESA["SHORTCODE"], query_ocid=f"SPB-{uuid.uuid4().hex[:24]}", requested_by=user
+    )
+    result = get_client().account_balance(query_ocid=row.query_ocid)
+    row.refresh_from_db()
+    if row.checked_at is None:
+        row.conversation_id = result.conversation_id or ""
+        if not result.accepted:
+            row.result_desc = (result.description or "M-Pesa did not accept the balance query.")[:255]
+        row.save(update_fields=["conversation_id", "result_desc"])
+    if user is not None:
+        audit.record("balance_check", row, user=user, request=request, organization=user.organization)
+    return row
+
+
+def handle_balance_result(payload, *, kind="result"):
+    result = payload.get("Result") or {}
+    ocid = result.get("OriginatorConversationID", "")
+    conversation_id = result.get("ConversationID", "")
+    match = Q(pk__in=[])
+    if ocid:
+        match |= Q(query_ocid=ocid)
+    if conversation_id:
+        match |= Q(conversation_id=conversation_id)
+    from .mpesa import parse_account_balance
+
+    with transaction.atomic():
+        row = MpesaBalance.objects.select_for_update().filter(match).first()
+        if row is None:
+            log.warning("M-Pesa balance %s matched no query (%s / %s)", kind, ocid, conversation_id)
+            return None
+        row.raw = payload
+        row.conversation_id = row.conversation_id or conversation_id
+        if kind == "result" and str(result.get("ResultCode", "")) == "0":
+            accounts = parse_account_balance(_param(result, "AccountBalance"))
+            row.utility_available = accounts.get("Utility Account")
+            row.working_available = accounts.get("Working Account")
+            row.result_desc = "" if row.utility_available is not None else "No Utility Account in the answer."
+        else:
+            row.result_desc = ("Timed out in the M-Pesa queue." if kind == "timeout" else result.get("ResultDesc") or "Failed")[
+                :255
+            ]
+        row.checked_at = timezone.now()
+        row.save()
+    return row
+
+
+def float_check(amount_needed):
+    """None if the latest Utility Account balance covers `amount_needed` plus payments
+    queued or sent since that balance was read; otherwise the reason for the person."""
+    max_age = settings.MPESA["BALANCE_MAX_AGE_MINUTES"]
+    if not max_age:
+        return None
+    b = latest_balance()
+    if b is None or b.checked_at < timezone.now() - timedelta(minutes=max_age):
+        return f"Check the M-Pesa float first (the last check must be under {max_age} minutes old)."
+    since = Payment.objects.filter(status__in=(Payment.Status.QUEUED, Payment.Status.SENT)).filter(
+        Q(sent_at__isnull=True) | Q(sent_at__gt=b.checked_at)
+    )
+    committed = since.aggregate(t=Sum("amount"))["t"] or Decimal("0.00")
+    available = b.utility_available - committed
+    if available < amount_needed:
+        return f"The M-Pesa float is {kes(available)} after payments in progress, short of {kes(amount_needed)}. Top up the B2C Utility Account, then check again."
+    return None
+
+
 def _enqueue(payment_ids):
     from .tasks import send_payment
 
@@ -138,6 +222,10 @@ def execute_pay_run(*, pay_run, user, request=None):
             return run
         if run.status != PayRun.Status.APPROVED:
             raise BusinessRuleError("The pay run must be approved before it is executed.")
+        needed = run.payments.filter(status=Payment.Status.PENDING).aggregate(t=Sum("amount"))["t"] or Decimal("0.00")
+        problem = float_check(needed)
+        if problem:
+            raise BusinessRuleError(problem, "float")
         run.status = PayRun.Status.PROCESSING
         run.executed_by = user
         run.executed_at = timezone.now()
@@ -157,6 +245,9 @@ def retry_failed(*, pay_run, user, request=None):
         failed = list(run.payments.select_related("farmer").filter(status=Payment.Status.FAILED))
         if not failed:
             raise BusinessRuleError("There are no failed payments in this run.")
+        problem = float_check(sum((p.amount for p in failed), Decimal("0.00")))
+        if problem:
+            raise BusinessRuleError(problem, "float")
         ids = []
         for p in failed:
             # The farmer's phone may have been corrected since the first attempt.

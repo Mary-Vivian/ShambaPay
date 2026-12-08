@@ -103,3 +103,26 @@ class PaymentAttempt(models.Model):
     class Meta:
         db_table = "payment_attempts"
         ordering = ["created_at"]
+
+
+class MpesaBalance(models.Model):
+    """One Account Balance query to Safaricom and, once the callback arrives, its answer.
+    B2C payments are paid out of the shortcode's Utility Account, so a pay run is only
+    sent when a recent answer shows enough there. Keyed by shortcode, not organization,
+    because the float belongs to the shortcode."""
+
+    shortcode = models.CharField(max_length=20)
+    query_ocid = models.CharField(max_length=100, unique=True)
+    conversation_id = models.CharField(max_length=100, blank=True, db_index=True)
+    utility_available = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    working_available = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    result_desc = models.CharField(max_length=255, blank=True)
+    raw = models.JSONField(default=dict, blank=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "mpesa_balances"
+        ordering = ["-requested_at"]
+        indexes = [models.Index(fields=["shortcode", "checked_at"])]

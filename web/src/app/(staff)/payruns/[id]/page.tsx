@@ -8,6 +8,49 @@ import { date, dateTime, kes } from "@/lib/format";
 import { useAction, useLoad, useMe } from "@/lib/hooks";
 import type { Payment, PayRun } from "@/lib/types";
 
+interface FloatReading { utility_available: string | null; checked_at: string | null; requested_at: string; result_desc: string }
+interface FloatInfo { latest: FloatReading | null; request: FloatReading | null; max_age_minutes: number }
+
+/** The B2C Utility Account balance, which must cover the run before it is sent. */
+function FloatCheck({ needed }: { needed: number }) {
+  const { data, reload, setData } = useLoad(() => get<FloatInfo>("/mpesa/balance/"), []);
+  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  const act = useAction();
+  // The answer comes back from Safaricom by callback, usually within seconds: poll for up to 30 s.
+  useEffect(() => {
+    if (waitingSince === null) return;
+    const t = setInterval(() => (Date.now() - waitingSince > 30000 ? setWaitingSince(null) : reload()), 2000);
+    return () => clearInterval(t);
+  }, [waitingSince, reload]);
+  useEffect(() => {
+    const checked = data?.latest?.checked_at;
+    if (waitingSince !== null && checked && Date.parse(checked) >= waitingSince - 5000) setWaitingSince(null);
+  }, [data, waitingSince]);
+  const waiting = waitingSince !== null;
+  if (!data || data.max_age_minutes === 0) return null;
+  const latest = data.latest;
+  const fresh = latest?.checked_at && Date.now() - Date.parse(latest.checked_at) < data.max_age_minutes * 60000;
+  const enough = fresh && latest?.utility_available != null && Number(latest.utility_available) >= needed;
+  return (
+    <Alert tone={enough ? "success" : "info"}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span>
+          M-Pesa float (B2C Utility Account): {latest?.utility_available != null ? kes(latest.utility_available) : "not checked"}
+          {latest?.checked_at && ` · checked ${dateTime(latest.checked_at)}`}
+          {!fresh && latest && ` · older than ${data.max_age_minutes} minutes, check again`}
+          {fresh && !enough && ` · short of ${kes(needed)} for this run`}
+          {latest?.result_desc && ` · ${latest.result_desc}`}
+        </span>
+        <Button variant="secondary" busy={waiting || act.busy} onClick={async () => {
+          const r = await act.run(() => post<FloatInfo>("/mpesa/balance/"));
+          if (r) { setData(r); if (r.request?.checked_at == null) setWaitingSince(Date.now()); }
+        }}>Check float</Button>
+      </div>
+      {act.error && <span className="block pt-1">{act.error}</span>}
+    </Alert>
+  );
+}
+
 export default function PayRunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { me } = useMe();
@@ -58,6 +101,9 @@ export default function PayRunPage({ params }: { params: Promise<{ id: string }>
           M-Pesa has not confirmed {review} payment{review > 1 ? "s" : ""} after repeated status checks. Look each one up on the M-Pesa statement,
           then {me?.role === "owner" ? "use Resolve to record whether it was paid" : "ask the owner to resolve it"}.
         </Alert>
+      )}
+      {(run.status === "approved" || (failed > 0 && run.status !== "processing")) && (
+        <FloatCheck needed={run.status === "approved" ? Number(run.total) : payments.filter((p) => p.status === "failed").reduce((t, p) => t + Number(p.amount), 0)} />
       )}
       {run.status === "draft" && isCreator && <Alert tone="info">You created this run, so someone else (the owner) must approve it.</Alert>}
       {run.status === "draft" && me?.role === "accountant" && !isCreator && <Alert tone="info">Waiting for the owner to approve.</Alert>}

@@ -14,7 +14,13 @@ from apps.pricing.models import PriceListEntry
 @pytest.fixture(autouse=True)
 def _settings(settings):
     settings.CELERY_TASK_ALWAYS_EAGER = True
-    settings.MPESA = {**settings.MPESA, "PROVIDER": "mock", "MOCK_CALLBACK_DELAY_SECONDS": 0, "CALLBACK_TOKEN": "cb-token"}
+    settings.MPESA = {
+        **settings.MPESA,
+        "PROVIDER": "mock",
+        "MOCK_CALLBACK_DELAY_SECONDS": 0,
+        "CALLBACK_TOKEN": "cb-token",
+        "BALANCE_MAX_AGE_MINUTES": 0,
+    }
     settings.SMS = {**settings.SMS, "PROVIDER": "console", "CALLBACK_TOKEN": "sms-token"}
     settings.REST_FRAMEWORK = {
         **settings.REST_FRAMEWORK,
