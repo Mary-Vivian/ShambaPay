@@ -139,6 +139,12 @@ Browser tests run against a running stack with demo data (Docker Compose, or the
 
 Roles are enforced on the server in permission classes (`apps/accounts/permissions.py`). The web app only hides buttons; a forbidden call gets a 403.
 
+### New businesses
+
+A new business signs up at `/signup` (link on the sign-in page) with its name, first collection point and the owner's details. That creates the business, the collection point and an owner account, and signs the owner in. The owner then adds prices, farmers, clerks and accountants as usual.
+
+All businesses on one deployment pay out from the same M-Pesa shortcode, so a business that signed itself up cannot send real payouts until the operator ticks **Payouts enabled** for it in the Django admin (`/admin/accounts/organization/`). Until then it can prepare and approve pay runs; sending them returns an error that explains the wait. With `MPESA_PROVIDER=mock` nothing is locked, because no money moves. Businesses that existed before sign-up was added keep payouts on. Set `ALLOW_SIGNUP=0` to close sign-up; the endpoint is also limited to 10 sign-ups an hour per address.
+
 ### Money rules
 
 - **The ledger is the balance.** A farmer's balance is `SUM(ledger_entries.amount)`. Nothing stores a balance that can be edited.

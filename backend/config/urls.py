@@ -40,6 +40,7 @@ def health(request):
 
 api = [
     path("auth/login/", accounts.LoginView.as_view(), name="login"),
+    path("auth/signup/", accounts.SignupView.as_view(), name="signup"),
     path("auth/refresh/", accounts.RefreshView.as_view(), name="refresh"),
     path("auth/me/", accounts.me, name="me"),
     path("organization/", organization, name="organization"),

@@ -55,6 +55,7 @@ export default function PayRunPage({ params }: { params: Promise<{ id: string }>
   const { id } = use(params);
   const { me } = useMe();
   const { data: run, error, reload, setData } = useLoad(() => get<PayRun>(`/payruns/${id}/`), [id]);
+  const { data: org } = useLoad(() => get<{ payouts_locked: boolean }>("/organization/"), []);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const [resolving, setResolving] = useState<Payment | null>(null);
@@ -96,6 +97,12 @@ export default function PayRunPage({ params }: { params: Promise<{ id: string }>
           <Button variant="secondary" onClick={() => download(`/reports/payments.csv?pay_run=${run.id}`, `payrun-${run.id}.csv`)}>CSV</Button>
         </>} />
       {act.error && <Alert>{act.error}</Alert>}
+      {org?.payouts_locked && (run.status === "approved" || failed > 0) && (
+        <Alert tone="info">
+          Real M-Pesa payouts are not switched on for this business yet. ShambaPay switches them on after checking a new business; until then
+          you can prepare and approve pay runs, but they cannot be sent.
+        </Alert>
+      )}
       {review > 0 && (
         <Alert>
           M-Pesa has not confirmed {review} payment{review > 1 ? "s" : ""} after repeated status checks. Look each one up on the M-Pesa statement,

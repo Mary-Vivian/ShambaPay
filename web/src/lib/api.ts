@@ -17,7 +17,7 @@ export interface Me {
   email: string;
   phone: string;
   role: Role;
-  organization: { id: number; name: string; slug: string; min_payout: string; sms_signature: string };
+  organization: { id: number; name: string; slug: string; min_payout: string; sms_signature: string; payouts_locked?: boolean };
   collection_point: { id: number; name: string; county: string } | null;
 }
 
@@ -69,6 +69,29 @@ export async function login(email: string, password: string): Promise<Me> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, body);
+  OLD_TOKENS.forEach((k) => store()?.removeItem(k));
+  store()?.setItem(USER, JSON.stringify(body.user));
+  return body.user as Me;
+}
+
+export interface SignupInput {
+  business_name: string;
+  collection_point: string;
+  county: string;
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+}
+
+export async function signup(data: SignupInput): Promise<Me> {
+  const res = await fetch("/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, body);

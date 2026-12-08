@@ -1,7 +1,10 @@
-from rest_framework import mixins, viewsets
+from django.conf import settings
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from . import audit
@@ -14,6 +17,7 @@ from .serializers import (
     LoginSerializer,
     MeSerializer,
     OrganizationSerializer,
+    SignupSerializer,
     UserSerializer,
 )
 
@@ -26,6 +30,29 @@ class LoginView(TokenObtainPairView):
 
 class RefreshView(TokenRefreshView):
     pass
+
+
+class SignupView(APIView):
+    """POST /auth/signup/ : a new business with its first collection point and owner.
+    Answers like login (tokens and profile) so the person is signed in straight away."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "signup"
+
+    def post(self, request):
+        if not settings.ALLOW_SIGNUP:
+            return Response({"detail": "New sign-ups are closed. Contact ShambaPay for an account."}, status=status.HTTP_403_FORBIDDEN)
+        serializer = SignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        audit.record("signup", user.organization, user=user, request=request, organization=user.organization)
+        token = LoginSerializer.get_token(user)
+        return Response(
+            {"access": str(token.access_token), "refresh": str(token), "user": MeSerializer(user).data},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 @api_view(["GET"])

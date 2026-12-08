@@ -249,6 +249,17 @@ def _enqueue(payment_ids):
         send_payment.delay(pid)
 
 
+PAYOUTS_LOCKED = (
+    "Real M-Pesa payouts are not switched on for this business yet. "
+    "ShambaPay switches them on after checking new businesses; contact support to finish that step."
+)
+
+
+def _check_payouts_allowed(run):
+    if run.organization.payouts_locked:
+        raise BusinessRuleError(PAYOUTS_LOCKED, "payouts")
+
+
 def execute_pay_run(*, pay_run, user, request=None):
     """Approved -> processing. Idempotent: calling it again on a run that is already
     processing does nothing and returns the run."""
@@ -258,6 +269,7 @@ def execute_pay_run(*, pay_run, user, request=None):
             return run
         if run.status != PayRun.Status.APPROVED:
             raise BusinessRuleError("The pay run must be approved before it is executed.")
+        _check_payouts_allowed(run)
         needed = run.payments.filter(status=Payment.Status.PENDING).aggregate(t=Sum("amount"))["t"] or Decimal("0.00")
         problem = float_check(needed)
         if problem:
@@ -281,6 +293,7 @@ def retry_failed(*, pay_run, user, request=None):
         failed = list(run.payments.select_related("farmer").filter(status=Payment.Status.FAILED))
         if not failed:
             raise BusinessRuleError("There are no failed payments in this run.")
+        _check_payouts_allowed(run)
         problem = float_check(sum((p.amount for p in failed), Decimal("0.00")))
         if problem:
             raise BusinessRuleError(problem, "float")

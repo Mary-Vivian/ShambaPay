@@ -25,6 +25,9 @@ def env_list(name, default=""):
 
 
 DEBUG = env_bool("DEBUG", False)
+# Lets a new business create its own account from the sign-in page. Real M-Pesa payouts
+# for such a business stay locked until an operator ticks "payouts enabled" in the admin.
+ALLOW_SIGNUP = env_bool("ALLOW_SIGNUP", True)
 SECRET_KEY = env("SECRET_KEY", "dev-only-insecure-key-change-me" if DEBUG else None)
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be set when DEBUG is off")
@@ -137,7 +140,7 @@ REST_FRAMEWORK = {
     "COERCE_DECIMAL_TO_STRING": True,
     "URL_FORMAT_OVERRIDE": None,  # ?format=csv|pdf is ours, not DRF content negotiation
     "EXCEPTION_HANDLER": "apps.accounts.exceptions.exception_handler",
-    "DEFAULT_THROTTLE_RATES": {"portal_otp": "5/hour", "login": "20/minute"},
+    "DEFAULT_THROTTLE_RATES": {"portal_otp": "5/hour", "login": "20/minute", "signup": "10/hour"},
 }
 
 SIMPLE_JWT = {
