@@ -5,7 +5,7 @@ import { PhotoBackdrop, PhotoCredit } from "@/components/AuthShell";
 import { PHOTOS, srcSet } from "@/lib/photos";
 
 export const metadata: Metadata = {
-  title: "ShambaPay · Weigh, record and pay farmers on M-Pesa",
+  title: { absolute: "ShambaPay · Weigh, record and pay farmers on M-Pesa" },
   description:
     "ShambaPay records produce deliveries at the buying centre, keeps a ledger for every farmer and sends pay runs straight to M-Pesa with an SMS receipt.",
 };
