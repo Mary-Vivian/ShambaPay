@@ -63,12 +63,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(
         farmer: FarmerEntity, price: PriceEntity, crates: Int, gross: BigDecimal, tare: BigDecimal,
-        dryMatter: BigDecimal?, maturityPass: Boolean?, onSaved: (DeliveryEntity) -> Unit,
+        dryMatter: BigDecimal?, maturityPass: Boolean?, editing: String? = null, onSaved: (DeliveryEntity) -> Unit,
     ) = viewModelScope.launch {
-        val d = repo.saveDelivery(farmer, price, crates, gross, tare, dryMatter, maturityPass)
-        SyncWorker.syncNow(getApplication())
-        _message.value = "Saved for ${farmer.fullName}. It uploads when there is signal."
-        onSaved(d)
+        try {
+            val d = repo.saveDelivery(farmer, price, crates, gross, tare, dryMatter, maturityPass, editing)
+            SyncWorker.syncNow(getApplication())
+            _message.value = if (editing != null) "Corrected. It uploads again when there is signal."
+            else "Saved for ${farmer.fullName}. It uploads when there is signal."
+            onSaved(d)
+        } catch (e: IllegalArgumentException) {
+            _message.value = e.message
+        }
+    }
+
+    suspend fun deliveryOnce(clientUuid: String) = repo.deliveryOnce(clientUuid)
+
+    suspend fun farmerFor(d: DeliveryEntity) = repo.farmerFor(d)
+
+    fun deleteRejected(clientUuid: String, onDeleted: () -> Unit) = viewModelScope.launch {
+        if (repo.deleteRejected(clientUuid)) {
+            _message.value = "Rejected delivery deleted from this phone."
+            onDeleted()
+        }
     }
 
     fun delivery(clientUuid: String) = repo.delivery(clientUuid)

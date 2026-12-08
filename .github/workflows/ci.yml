@@ -69,7 +69,8 @@ jobs:
       - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
       - name: Show the Room schema if the migration test failed
         if: failure()
-        run: grep -o '"createSql": "[^"]*' app/schemas/*/*.json || true
+        run: |
+          grep -o '"createSql": "[^"]*' app/schemas/*/*.json || true
       - uses: actions/upload-artifact@v4
         with:
           name: shambapay-clerk-debug-apk

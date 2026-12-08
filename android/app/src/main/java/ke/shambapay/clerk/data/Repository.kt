@@ -80,6 +80,12 @@ class Repository(private val db: AppDatabase, val session: Session) {
 
     fun delivery(clientUuid: String) = db.deliveries().watch(clientUuid)
 
+    suspend fun deliveryOnce(clientUuid: String) = db.deliveries().get(clientUuid)
+
+    suspend fun farmerFor(d: DeliveryEntity) = db.farmers().find(d.farmerCode, d.farmerClientUuid)
+
+    suspend fun deleteRejected(clientUuid: String) = db.deliveries().deleteRejected(clientUuid) > 0
+
     /** The farmer's M-Pesa phone for sending the receipt from this phone, if known here. */
     suspend fun farmerPhone(d: DeliveryEntity): String? = db.farmers().find(d.farmerCode, d.farmerClientUuid)?.phone
 
@@ -120,14 +126,20 @@ class Repository(private val db: AppDatabase, val session: Session) {
 
     suspend fun searchFarmers(q: String) = if (q.isBlank()) emptyList() else db.farmers().search(q.trim())
 
-    /** Saves locally. Works with no signal; the sync worker uploads later. */
+    /**
+     * Saves locally. Works with no signal; the sync worker uploads later. With [editing],
+     * corrects a delivery the server rejected: same clientUuid (the server never stored
+     * it) and the original delivery time, then it is uploaded again.
+     */
     suspend fun saveDelivery(
         farmer: FarmerEntity, price: PriceEntity, crates: Int, grossKg: BigDecimal, tareKg: BigDecimal,
-        dryMatter: BigDecimal?, maturityPass: Boolean?,
+        dryMatter: BigDecimal?, maturityPass: Boolean?, editing: String? = null,
     ): DeliveryEntity {
+        val previous = editing?.let { db.deliveries().get(it) }
+        require(editing == null || previous?.state == SyncState.ERROR) { "Only a rejected delivery can be changed on the phone." }
         val now = OffsetDateTime.now(ZoneId.of("Africa/Nairobi"))
         val d = DeliveryEntity(
-            clientUuid = UUID.randomUUID().toString(),
+            clientUuid = previous?.clientUuid ?: UUID.randomUUID().toString(),
             farmerCode = farmer.farmerCode,
             farmerClientUuid = farmer.clientUuid,
             estimatedPricePerKg = price.pricePerKg,
@@ -140,10 +152,10 @@ class Repository(private val db: AppDatabase, val session: Session) {
             tareKg = tareKg.setScale(2, RoundingMode.HALF_UP).toPlainString(),
             dryMatterPct = dryMatter?.setScale(2, RoundingMode.HALF_UP)?.toPlainString(),
             maturityPass = maturityPass,
-            deliveredAt = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-            createdAtMillis = System.currentTimeMillis(),
+            deliveredAt = previous?.deliveredAt ?: now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            createdAtMillis = previous?.createdAtMillis ?: System.currentTimeMillis(),
         )
-        db.deliveries().insert(d)
+        if (previous != null) db.deliveries().update(d) else db.deliveries().insert(d)
         return d
     }
 

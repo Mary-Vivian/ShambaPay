@@ -88,6 +88,16 @@ interface DeliveryDao {
     @Query("SELECT * FROM deliveries WHERE clientUuid = :clientUuid")
     fun watch(clientUuid: String): Flow<DeliveryEntity?>
 
+    @Query("SELECT * FROM deliveries WHERE clientUuid = :clientUuid")
+    suspend fun get(clientUuid: String): DeliveryEntity?
+
+    @androidx.room.Update
+    suspend fun update(delivery: DeliveryEntity)
+
+    /** Only a delivery the server rejected can be deleted: it never reached the server. */
+    @Query("DELETE FROM deliveries WHERE clientUuid = :clientUuid AND state = 'ERROR'")
+    suspend fun deleteRejected(clientUuid: String): Int
+
     /** Rows still to upload. A row the server rejected is retried at most 5 times. */
     @Query(
         "SELECT * FROM deliveries WHERE state != 'SYNCED' AND attempts < 5 AND farmerCode != '' " +

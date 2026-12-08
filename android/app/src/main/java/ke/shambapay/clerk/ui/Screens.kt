@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -93,14 +94,18 @@ fun ShambaPayRoot(vm: AppViewModel = viewModel()) {
                         onFixFarmer = { nav.navigate("register?edit=$it") },
                         onOpenDelivery = { nav.navigate("receipt/$it") })
                 }
-                composable("record") {
-                    RecordScreen(vm, onDone = { nav.popBackStack() }, onRegister = { nav.navigate("register") },
-                        onSaved = { nav.navigate("receipt/${it.clientUuid}") })
+                composable("record?edit={edit}", arguments = listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                    val editing = entry.arguments?.getString("edit")
+                    RecordScreen(vm, editing, onDone = { nav.popBackStack() }, onRegister = { nav.navigate("register") },
+                        onSaved = {
+                            if (editing != null) nav.popBackStack() else nav.navigate("receipt/${it.clientUuid}")
+                        })
                 }
                 composable("receipt/{id}") { entry ->
                     ReceiptScreen(vm, entry.arguments?.getString("id") ?: "", s.userName, s.collectionPoint,
                         onNext = { nav.popBackStack() },
-                        onHome = { nav.popBackStack("home", inclusive = false) })
+                        onHome = { nav.popBackStack("home", inclusive = false) },
+                        onFix = { nav.navigate("record?edit=$it") })
                 }
                 composable("register?edit={edit}", arguments = listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
                     RegisterFarmerScreen(vm, entry.arguments?.getString("edit"), onDone = { nav.popBackStack() })
@@ -223,7 +228,7 @@ private fun DeliveryRow(d: DeliveryEntity, onClick: () -> Unit) {
             val (text, color) = when (d.state) {
                 SyncState.SYNCED -> (d.receiptNo ?: "Uploaded") to Leaf
                 SyncState.PENDING -> (if (d.farmerCode.isEmpty()) "Waits for farmer" else "Not uploaded") to Color(0xFFB26A00)
-                SyncState.ERROR -> "Rejected" to Color(0xFFC62828)
+                SyncState.ERROR -> "Rejected, tap to fix" to Color(0xFFC62828)
             }
             Text(text, color = color, style = MaterialTheme.typography.labelLarge)
         }
@@ -235,7 +240,7 @@ private fun DeliveryRow(d: DeliveryEntity, onClick: () -> Unit) {
 }
 
 @Composable
-fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit, onSaved: (DeliveryEntity) -> Unit) {
+fun RecordScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit, onRegister: () -> Unit, onSaved: (DeliveryEntity) -> Unit) {
     val prices by vm.prices.collectAsState()
     val results by vm.farmerResults.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -255,6 +260,14 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit, o
     // Coming back from registering a new farmer: record their delivery straight away.
     val justRegistered by vm.selectedFarmer.collectAsState()
     LaunchedEffect(justRegistered) { vm.consumeSelectedFarmer()?.let { farmer = it } }
+    // Fixing a rejected delivery: start from what was entered.
+    LaunchedEffect(editing) {
+        val d = editing?.let { vm.deliveryOnce(it) } ?: return@LaunchedEffect
+        farmer = vm.farmerFor(d) ?: FarmerEntity(0, d.farmerCode, d.farmerName, "", 0, "", d.farmerClientUuid)
+        crop = d.crop; variety = d.variety; grade = d.grade
+        crates = d.crateCount.toString(); gross = d.grossKg; tare = d.tareKg
+        dryMatter = d.dryMatterPct ?: ""; maturity = d.maturityPass
+    }
 
     val price: PriceEntity? = prices.firstOrNull { it.crop == crop && it.variety == variety && it.grade == grade }
     val grossKg = gross.toBigDecimalOrNull()
@@ -265,7 +278,10 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit, o
     val valid = farmer != null && price != null && net != null && net > BigDecimal.ZERO && (!isAvocado || (dm != null && maturity != null))
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Record delivery") }, navigationIcon = { TextButton(onClick = onDone) { Text("Back") } }) },
+        topBar = {
+            TopAppBar(title = { Text(if (editing == null) "Record delivery" else "Fix rejected delivery") },
+                navigationIcon = { TextButton(onClick = onDone) { Text("Back") } })
+        },
         snackbarHost = { SnackbarHost(host) },
     ) { pad ->
         Column(
@@ -342,14 +358,15 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit, o
                 onClick = {
                     val ff = farmer ?: return@Button
                     val pp = price ?: return@Button
-                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null) { saved ->
+                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null,
+                        editing = editing) { saved ->
                         farmer = null; query = ""; gross = ""; tare = ""; crates = ""; dryMatter = ""; maturity = null
                         onSaved(saved)
                     }
                 },
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save delivery") }
+            ) { Text(if (editing == null) "Save delivery" else "Save and upload again") }
             OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
         }
     }
@@ -423,7 +440,11 @@ fun RegisterFarmerScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit)
 }
 
 @Composable
-fun ReceiptScreen(vm: AppViewModel, clientUuid: String, clerk: String?, point: String?, onNext: () -> Unit, onHome: () -> Unit) {
+fun ReceiptScreen(
+    vm: AppViewModel, clientUuid: String, clerk: String?, point: String?, onNext: () -> Unit, onHome: () -> Unit,
+    onFix: (String) -> Unit,
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
     val delivery by remember(clientUuid) { vm.delivery(clientUuid) }.collectAsState(initial = null)
     val d = delivery
     var phone by remember { mutableStateOf<String?>(null) }
@@ -439,6 +460,20 @@ fun ReceiptScreen(vm: AppViewModel, clientUuid: String, clerk: String?, point: S
             if (d == null) {
                 Text("Loading…")
                 return@Column
+            }
+            if (d.state == SyncState.ERROR) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("The server rejected this delivery", color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                        Text(d.error ?: "No reason given.", style = MaterialTheme.typography.bodyMedium)
+                        Text("Fix the entry and it uploads again, or delete it if it should not be recorded.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onFix(d.clientUuid) }) { Text("Fix and upload again") }
+                            OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                        }
+                    }
+                }
             }
             Card(Modifier.fillMaxWidth()) { Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
             if (d.receiptNo == null) {
@@ -462,5 +497,14 @@ fun ReceiptScreen(vm: AppViewModel, clientUuid: String, clerk: String?, point: S
             ) { Text("Share or print") }
             Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) { Text("Next delivery") }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this delivery?") },
+            text = { Text("It was never accepted by the server, so nothing is lost there. This cannot be undone on the phone.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteRejected(clientUuid) { onHome() } }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
+        )
     }
 }
