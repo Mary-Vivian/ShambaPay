@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from apps.accounts import audit
 from apps.accounts.exceptions import BusinessRuleError
 from apps.accounts.mixins import OrgScopedViewSetMixin
+from apps.accounts.models import CollectionPoint
 from apps.accounts.permissions import ACCOUNTANT, CLERK, OWNER, STAFF
 from apps.common.phone import normalize_phone
 from apps.ledger import services as ledger_services
@@ -190,7 +191,18 @@ class FarmerViewSet(
 
         data = {k: v for k, v in raw.items() if k != "client_uuid"}
         if request.user.role == CLERK or not data.get("collection_point"):
-            data["collection_point"] = request.user.collection_point_id
+            # An owner has no collection point of their own: use the only one the business has.
+            data["collection_point"] = request.user.collection_point_id or self._only_collection_point(org)
+        if not data["collection_point"]:
+            return {
+                "client_uuid": client_uuid,
+                "result": "error",
+                "errors": {
+                    "collection_point": [
+                        "Choose the collection point this farmer delivers to. On the phone, set it under Account."
+                    ]
+                },
+            }
         try:
             phone = normalize_phone(str(data.get("mpesa_phone", "")))
         except ValidationError:
@@ -219,6 +231,11 @@ class FarmerViewSet(
                 "errors": {"non_field_errors": ["Phone or national ID is already registered."]},
             }
         return found("created", farmer)
+
+    @staticmethod
+    def _only_collection_point(org):
+        ids = list(CollectionPoint.objects.filter(organization=org, is_active=True).values_list("id", flat=True)[:2])
+        return ids[0] if len(ids) == 1 else None
 
     @action(detail=True, methods=["get"])
     def ledger(self, request, pk=None):

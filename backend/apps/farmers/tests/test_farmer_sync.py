@@ -69,3 +69,21 @@ def test_sync_validates_each_item(api, clerk, accountant):
     assert r.data["summary"]["created"] == 1
     assert api(accountant).post(URL, {"farmers": [item()]}, format="json").status_code == 403
     assert api(clerk).post(URL, {"farmers": []}, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+def test_owner_upload_uses_the_only_collection_point(api, owner, point):
+    # An owner signed in on the phone has no collection point of their own.
+    res = api(owner).post(URL, {"farmers": [item()]}, format="json").data["results"][0]
+    assert res["result"] == "created", res
+    assert Farmer.objects.get().collection_point == point
+
+
+@pytest.mark.django_db
+def test_owner_upload_names_the_point_when_there_are_several(api, owner, point, other_point):
+    res = api(owner).post(URL, {"farmers": [item()]}, format="json").data["results"][0]
+    assert res["result"] == "error" and "Choose the collection point" in res["errors"]["collection_point"][0]
+    # The phone sends the point the owner picked.
+    res = api(owner).post(URL, {"farmers": [item(collection_point=other_point.id)]}, format="json").data["results"][0]
+    assert res["result"] == "created", res
+    assert Farmer.objects.get().collection_point == other_point
