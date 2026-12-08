@@ -71,6 +71,12 @@ class Payment(OrgScopedModel):
     attempts = models.PositiveSmallIntegerField(default=0)
     breakdown = models.JSONField(default=dict, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    # Transaction Status Query follow-up for payments whose callback never arrived.
+    status_query_ocid = models.CharField(max_length=100, null=True, blank=True, unique=True)
+    status_query_conversation_id = models.CharField(max_length=100, blank=True, db_index=True)
+    status_checks = models.PositiveSmallIntegerField(default=0)
+    last_status_check_at = models.DateTimeField(null=True, blank=True)
+    needs_review = models.BooleanField(default=False)
     completed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

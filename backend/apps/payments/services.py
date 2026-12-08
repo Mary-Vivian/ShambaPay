@@ -1,9 +1,10 @@
 import logging
+from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.accounts import audit
@@ -186,6 +187,11 @@ def submit_payment(payment_id):
         p.conversation_id = ""
         p.result_code = ""
         p.result_desc = ""
+        p.status_checks = 0
+        p.status_query_ocid = None
+        p.status_query_conversation_id = ""
+        p.last_status_check_at = None
+        p.needs_review = False
         p.save()
 
     client = get_client()
@@ -250,34 +256,216 @@ def handle_result(payload, *, kind="result"):
         if p.status != Payment.Status.SENT:
             return p  # already final; duplicate callback
         p.conversation_id = p.conversation_id or conversation_id
-        p.completed_at = timezone.now()
         code = str(result.get("ResultCode", ""))
-        p.result_code = code
-        p.result_desc = (result.get("ResultDesc") or "")[:255]
         if kind == "result" and code == "0":
-            p.status = Payment.Status.SUCCESS
-            p.mpesa_receipt = result.get("TransactionID") or _param(result, "TransactionReceipt") or ""
-            p.save()
-            LedgerEntry.objects.create(
-                organization=p.organization,
-                farmer=p.farmer,
-                entry_type=LedgerEntry.Type.PAYMENT,
-                amount=-p.amount,
-                entry_date=timezone.localdate(),
-                ref_type="payment",
-                ref_id=str(p.id),
-                pay_run=p.pay_run,
-                note=f"M-Pesa {p.mpesa_receipt}",
-            )
-            audit.record("payment", p, after={"status": p.status, "receipt": p.mpesa_receipt, "amount": str(p.amount)})
-            _send_payment_sms(p)
+            receipt = result.get("TransactionID") or _param(result, "TransactionReceipt") or ""
+            _settle(p, success=True, code=code, desc=result.get("ResultDesc") or "", receipt=receipt)
         else:
-            p.status = Payment.Status.FAILED
+            desc = result.get("ResultDesc") or ""
             if kind == "timeout":
-                p.result_desc = "Request timed out in the M-Pesa queue and was not processed."
-            p.save()
-            audit.record("payment", p, after={"status": p.status, "code": code, "desc": p.result_desc})
-        _refresh_run_status(p.pay_run_id)
+                desc = "Request timed out in the M-Pesa queue and was not processed."
+            _settle(p, success=False, code=code, desc=desc)
+    return p
+
+
+def _settle(p, *, success, code, desc, receipt="", user=None, request=None, source="callback"):
+    """Final outcome for a payment that is `sent`. Caller holds the row lock. Success
+    writes the negative ledger entry and queues the SMS; failure leaves the balance for a retry."""
+    p.completed_at = timezone.now()
+    p.result_code = str(code)[:20]
+    p.result_desc = (desc or "")[:255]
+    p.needs_review = False
+    if success:
+        p.status = Payment.Status.SUCCESS
+        p.mpesa_receipt = receipt[:30]
+        p.save()
+        LedgerEntry.objects.create(
+            organization=p.organization,
+            farmer=p.farmer,
+            entry_type=LedgerEntry.Type.PAYMENT,
+            amount=-p.amount,
+            entry_date=timezone.localdate(),
+            ref_type="payment",
+            ref_id=str(p.id),
+            pay_run=p.pay_run,
+            note=f"M-Pesa {p.mpesa_receipt}",
+            **({"created_by": user} if user else {}),
+        )
+        audit.record(
+            "payment",
+            p,
+            user=user,
+            request=request,
+            after={"status": p.status, "receipt": p.mpesa_receipt, "amount": str(p.amount), "source": source},
+        )
+        _send_payment_sms(p)
+    else:
+        p.status = Payment.Status.FAILED
+        p.save()
+        audit.record(
+            "payment",
+            p,
+            user=user,
+            request=request,
+            after={"status": p.status, "code": p.result_code, "desc": p.result_desc, "source": source},
+        )
+    _refresh_run_status(p.pay_run_id)
+
+
+# --- Follow-up for payments whose callback never arrived -------------------------------
+
+FINAL_FAILED = {"cancelled", "declined", "expired", "failed"}
+
+
+def check_stuck_payments(now=None):
+    """Find payments still `sent` well after submission and ask Safaricom about each.
+    Returns the number of status queries sent."""
+    cfg = settings.MPESA
+    now = now or timezone.now()
+    due = Payment.objects.filter(
+        status=Payment.Status.SENT,
+        needs_review=False,
+        sent_at__lte=now - timedelta(minutes=cfg["STATUS_CHECK_AFTER_MINUTES"]),
+    ).filter(
+        Q(last_status_check_at__isnull=True)
+        | Q(last_status_check_at__lte=now - timedelta(minutes=cfg["STATUS_CHECK_INTERVAL_MINUTES"]))
+    )
+    sent = 0
+    for pid in due.values_list("id", flat=True):
+        if query_payment_status(pid, now=now):
+            sent += 1
+    return sent
+
+
+def query_payment_status(payment_id, *, now=None, user=None, request=None, manual=False):
+    """Send one Transaction Status Query. After STATUS_CHECK_MAX automatic checks with no
+    final answer, flag the payment for a person instead. Returns True if a query was sent."""
+    from .mpesa import get_client
+
+    cfg = settings.MPESA
+    now = now or timezone.now()
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().filter(pk=payment_id).first()
+        if p is None or p.status != Payment.Status.SENT or not p.originator_conversation_id:
+            return False
+        if not manual and p.status_checks >= cfg["STATUS_CHECK_MAX"]:
+            if not p.needs_review:
+                p.needs_review = True
+                p.result_desc = f"No answer from M-Pesa after {p.status_checks} status checks. Check the M-Pesa statement and resolve by hand."[
+                    :255
+                ]
+                p.save(update_fields=["needs_review", "result_desc", "updated_at"])
+                audit.record("needs_review", p, after={"status_checks": p.status_checks})
+            return False
+        p.status_checks += 1
+        p.status_query_ocid = f"SPQ-{p.idempotency_key.hex[:20]}-{p.attempts}-{p.status_checks}"
+        p.status_query_conversation_id = ""
+        p.last_status_check_at = now
+        p.save(
+            update_fields=[
+                "status_checks",
+                "status_query_ocid",
+                "status_query_conversation_id",
+                "last_status_check_at",
+                "updated_at",
+            ]
+        )
+        if manual:
+            audit.record("status_check", p, user=user, request=request, after={"status_checks": p.status_checks})
+
+    result = get_client().transaction_status(
+        query_ocid=p.status_query_ocid,
+        original_ocid=p.originator_conversation_id,
+        phone=p.phone,
+        amount=p.amount,
+        receipt=p.mpesa_receipt,
+    )
+    PaymentAttempt.objects.create(
+        payment=p,
+        kind="status_query",
+        originator_conversation_id=p.status_query_ocid,
+        payload={"accepted": result.accepted, "code": result.response_code, "desc": result.description, "raw": result.raw},
+    )
+    if result.accepted and result.conversation_id:
+        Payment.objects.filter(pk=p.pk, status_query_ocid=p.status_query_ocid).update(
+            status_query_conversation_id=result.conversation_id
+        )
+    return result.accepted
+
+
+def handle_status_result(payload, *, kind="result"):
+    """Apply a Transaction Status Query result. Settles the payment only on a final
+    answer (Completed, or Cancelled/Declined/Expired/Failed); anything else waits for the
+    next check. Safe to call twice."""
+    result = payload.get("Result") or {}
+    qocid = result.get("OriginatorConversationID", "")
+    conversation_id = result.get("ConversationID", "")
+    original_ocid = _param(result, "OriginatorConversationID") or ""
+    match = Q(pk__in=[])
+    if qocid:
+        match |= Q(status_query_ocid=qocid)
+    if conversation_id:
+        match |= Q(status_query_conversation_id=conversation_id)
+    if original_ocid:
+        match |= Q(originator_conversation_id=original_ocid)
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().select_related("farmer", "pay_run", "organization").filter(match).first()
+        if p is None:
+            log.warning("M-Pesa status %s matched no payment (%s / %s)", kind, qocid, conversation_id)
+            return None
+        PaymentAttempt.objects.create(payment=p, kind=f"status_{kind}", originator_conversation_id=qocid, payload=payload)
+        if p.status != Payment.Status.SENT or kind != "result":
+            return p
+        code = str(result.get("ResultCode", ""))
+        tx_status = str(_param(result, "TransactionStatus") or "").strip().lower()
+        if code != "0" or not tx_status:
+            p.result_desc = f"Status check {p.status_checks}: {result.get('ResultDesc') or 'no final answer'}"[:255]
+            p.save(update_fields=["result_desc", "updated_at"])
+            return p
+        amount = _param(result, "Amount")
+        if amount is not None and Decimal(str(amount)).quantize(Decimal("0.01")) != p.amount:
+            p.needs_review = True
+            p.result_desc = f"M-Pesa reports amount {amount}, expected {p.amount}. Check by hand."[:255]
+            p.save(update_fields=["needs_review", "result_desc", "updated_at"])
+            audit.record("needs_review", p, after={"reported_amount": str(amount)})
+            return p
+        if tx_status == "completed":
+            receipt = _param(result, "ReceiptNo") or result.get("TransactionID") or ""
+            _settle(
+                p, success=True, code="0", desc="Confirmed by M-Pesa status check.", receipt=str(receipt), source="status_check"
+            )
+        elif tx_status in FINAL_FAILED:
+            _settle(p, success=False, code=code, desc=f"M-Pesa status check: {tx_status}.", source="status_check")
+        else:
+            p.result_desc = f"Status check {p.status_checks}: M-Pesa says {tx_status}."[:255]
+            p.save(update_fields=["result_desc", "updated_at"])
+    return p
+
+
+def resolve_payment(*, payment, user, outcome, reason, receipt="", request=None):
+    """A person settles a payment M-Pesa never answered for, after checking the M-Pesa
+    statement. `success` needs the receipt number from the statement."""
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().select_related("farmer", "pay_run", "organization").get(pk=payment.pk)
+        if p.status != Payment.Status.SENT:
+            raise BusinessRuleError(f"Only a payment waiting for M-Pesa can be resolved; this one is {p.status}.")
+        if outcome == "success":
+            if not receipt.strip():
+                raise BusinessRuleError("Enter the M-Pesa receipt number from the statement.", "receipt")
+            _settle(
+                p,
+                success=True,
+                code="manual",
+                desc=f"Resolved by hand: {reason}",
+                receipt=receipt.strip().upper(),
+                user=user,
+                request=request,
+                source="manual",
+            )
+        else:
+            _settle(
+                p, success=False, code="manual", desc=f"Resolved by hand: {reason}", user=user, request=request, source="manual"
+            )
     return p
 
 

@@ -156,6 +156,10 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    # Ask Safaricom about payments whose result callback never arrived.
+    "check-stuck-payments": {"task": "apps.payments.tasks.check_stuck_payments", "schedule": 300.0},
+}
 
 # M-Pesa (Safaricom Daraja B2C). MPESA_PROVIDER=mock simulates Safaricom locally.
 MPESA = {
@@ -172,6 +176,12 @@ MPESA = {
     "MOCK_CALLBACK_DELAY_SECONDS": int(env("MPESA_MOCK_CALLBACK_DELAY_SECONDS", "3")),
     "MAX_PER_TRANSACTION": env("MPESA_MAX_PER_TRANSACTION", "250000.00"),
     "MIN_PER_TRANSACTION": env("MPESA_MIN_PER_TRANSACTION", "10.00"),
+    # A payment still "sent" this long after submission gets a Transaction Status Query,
+    # repeated every STATUS_CHECK_INTERVAL; after STATUS_CHECK_MAX unanswered checks it is
+    # flagged for a person to reconcile against the M-Pesa statement.
+    "STATUS_CHECK_AFTER_MINUTES": int(env("MPESA_STATUS_CHECK_AFTER_MINUTES", "15")),
+    "STATUS_CHECK_INTERVAL_MINUTES": int(env("MPESA_STATUS_CHECK_INTERVAL_MINUTES", "15")),
+    "STATUS_CHECK_MAX": int(env("MPESA_STATUS_CHECK_MAX", "4")),
 }
 
 # SMS (Africa's Talking). SMS_PROVIDER=console logs messages instead of sending.

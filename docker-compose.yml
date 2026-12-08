@@ -60,9 +60,11 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_started }
 
+  # --beat also runs the 5-minute check on M-Pesa payments whose callback never arrived.
+  # Keep exactly one worker with --beat, or the schedule fires twice.
   worker:
     build: ./backend
-    command: celery -A config worker --loglevel=info --concurrency=2
+    command: celery -A config worker --beat --schedule /tmp/celerybeat-schedule --loglevel=info --concurrency=2
     env_file:
       - path: .env
         required: false

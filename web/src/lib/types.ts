@@ -115,6 +115,10 @@ export interface Payment {
   result_desc: string;
   attempts: number;
   breakdown: Record<string, string>;
+  sent_at: string | null;
+  status_checks: number;
+  last_status_check_at: string | null;
+  needs_review: boolean;
   completed_at: string | null;
 }
 

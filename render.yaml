@@ -41,7 +41,8 @@ services:
     name: shambapay-worker
     runtime: docker
     rootDir: backend
-    dockerCommand: celery -A config worker --loglevel=info --concurrency=2
+    # --beat runs the 5-minute M-Pesa status check. Keep one instance of this worker.
+    dockerCommand: celery -A config worker --beat --schedule /tmp/celerybeat-schedule --loglevel=info --concurrency=2
     envVars:
       - fromGroup: shambapay-shared
       - key: DATABASE_URL
