@@ -74,6 +74,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Robolectric downloads its Android jars at test time; use the same mirror.
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
                 it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
                 // Screenshots need Robolectric's Android jars; run them only with -Pscreenshots.
                 if (!project.hasProperty("screenshots")) it.exclude("**/ScreenshotTest*")
