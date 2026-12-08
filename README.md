@@ -193,6 +193,8 @@ The spec left these open. Each choice below is implemented and can be changed.
 - The web app keeps tokens in `localStorage`. This is simple and fine for a portfolio; a production deployment should move to httpOnly cookies issued by a Next.js route handler.
 - Users are deactivated, never deleted. An owner cannot deactivate themselves.
 - The Android app is for clerks (owners may also use it). Accountants are told to use the web app.
+- The phone keeps only the clerk's own collection point's active farmers. `farmers/lookup/` returns changes since the last sync in pages of 2,000, plus a `removed` list (suspended, or moved to another point) that the phone deletes. Signing in as a different user clears the cache.
+- **Farmers can be registered offline** on the phone. Each registration carries a `client_uuid`, uploads through `farmers/sync/` before any deliveries, and a retried upload never creates a second farmer. If a farmer with the same national ID **and** phone already exists (for example registered at another point), the phone uses that farmer instead; if only one of the two matches, the registration is rejected and the clerk fixes it on the phone. Deliveries for a new farmer wait on the phone until the farmer has a code. Room migration 1 to 2 adds this; a unit test checks it against the schema Room generates.
 
 **Data model additions** (beyond the spec's twelve tables)
 - `organizations`: every table has an `organization` foreign key now, and every query is filtered by the caller's organization. This delivers the phase 3 "two businesses on one system" requirement; there is a test for it.
@@ -216,6 +218,7 @@ The spec left these open. Each choice below is implemented and can be changed.
 - Payouts are whole shillings; cents carry forward.
 - A draft can be cancelled, which releases the reserved balances.
 - A Daraja **queue timeout** means Safaricom did not process the request, so the payment is marked failed and can be retried. A network error while sending leaves the payment as `sent` and waits for the callback, because Safaricom may have received it.
+- **Lost callbacks.** If no result arrives, the payment would stay `sent` forever. A Celery beat job (every 5 minutes, run by the worker with `--beat`) sends a Daraja Transaction Status Query for every payment still `sent` 15 minutes after submission, and again every 15 minutes. `Completed` settles it as paid; `Cancelled`, `Declined`, `Expired` or `Failed` marks it failed so it can be retried; "not found" never fails a payment on its own, because the money may still have moved. After 4 checks with no final answer, or if M-Pesa reports a different amount, the payment is flagged **needs review**: the owner looks it up on the M-Pesa statement and resolves it by hand (paid, with the receipt number, or failed), which is audited. Staff can also press "Check now" on a pay run. Timings are `MPESA_STATUS_CHECK_*` settings. The mock pays phones ending `999` without sending a callback, to demonstrate this.
 - Callbacks are matched on `OriginatorConversationID` (ours, unique per attempt) and must agree with the stored `ConversationID`; duplicates are ignored. The endpoint always answers 200 so Safaricom stops retrying.
 - Advances recorded in the ledger are cash or goods already given to the farmer. Paying an advance out by M-Pesa is not built.
 

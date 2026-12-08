@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import ke.shambapay.clerk.ShambaPayApp
 import ke.shambapay.clerk.data.DeliveryEntity
 import ke.shambapay.clerk.data.FarmerEntity
+import ke.shambapay.clerk.data.FarmerForm
+import ke.shambapay.clerk.data.PendingFarmerEntity
 import ke.shambapay.clerk.data.PriceEntity
 import ke.shambapay.clerk.data.SessionInfo
 import ke.shambapay.clerk.sync.SyncWorker
@@ -26,6 +28,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val unsynced: StateFlow<Int> = repo.unsyncedCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val prices: StateFlow<List<PriceEntity>> = repo.prices.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val farmerCount: StateFlow<Int> = repo.farmerCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val pendingFarmers: StateFlow<List<PendingFarmerEntity>> =
+        repo.pendingFarmers.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
@@ -67,14 +71,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onSaved()
     }
 
+    /** Farmer picked for the next delivery, e.g. one just registered. */
+    private val _selectedFarmer = MutableStateFlow<FarmerEntity?>(null)
+    val selectedFarmer = _selectedFarmer.asStateFlow()
+
+    fun consumeSelectedFarmer(): FarmerEntity? = _selectedFarmer.value.also { _selectedFarmer.value = null }
+
+    suspend fun pendingFarmer(clientUuid: String): PendingFarmerEntity? = repo.pendingFarmer(clientUuid)
+
+    fun registerFarmer(form: FarmerForm, editing: String?, onSaved: (FarmerEntity) -> Unit) = viewModelScope.launch {
+        try {
+            val farmer = repo.registerFarmer(form, editing)
+            SyncWorker.syncNow(getApplication())
+            if (editing == null) _selectedFarmer.value = farmer
+            _message.value = "${farmer.fullName} saved. The farmer code arrives when the phone uploads."
+            onSaved(farmer)
+        } catch (e: IllegalArgumentException) {
+            _message.value = e.message
+        }
+    }
+
     fun syncNow() {
         SyncWorker.syncNow(getApplication())
         _message.value = "Sync queued. It runs as soon as the phone is online."
     }
 
     fun signOut() = viewModelScope.launch {
-        if (unsynced.value > 0) {
-            _message.value = "Upload the ${unsynced.value} unsynced deliveries before signing out."
+        if (unsynced.value > 0 || pendingFarmers.value.isNotEmpty()) {
+            _message.value = "Upload the ${unsynced.value} deliveries and ${pendingFarmers.value.size} new farmers on this phone before signing out."
             return@launch
         }
         repo.session.signOut()

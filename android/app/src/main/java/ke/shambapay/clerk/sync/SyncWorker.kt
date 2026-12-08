@@ -17,7 +17,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Uploads deliveries saved offline, then refreshes farmers and prices. WorkManager only
+ * Uploads farmers registered offline, then deliveries saved offline (so a delivery
+ * for a new farmer goes up with that farmer's code), then refreshes farmers and prices. WorkManager only
  * runs it when there is a network connection and retries with backoff on failure.
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -25,6 +26,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val repo = (applicationContext as ShambaPayApp).repository
         if (repo.session.current().access == null) return Result.success()
         return try {
+            repo.pushFarmers()
             repo.pushDeliveries()
             repo.refreshReferenceData()
             Result.success()

@@ -4,6 +4,11 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+/**
+ * A farmer the clerk can pick. Farmers registered on this phone and not yet uploaded
+ * have a negative [id], an empty [farmerCode] and their [clientUuid]; the row is
+ * replaced by the server's farmer once the registration uploads.
+ */
 @Entity(tableName = "farmers", indices = [Index("farmerCode"), Index("phone")])
 data class FarmerEntity(
     @PrimaryKey val id: Long,
@@ -12,6 +17,32 @@ data class FarmerEntity(
     val phone: String,
     val collectionPoint: Long,
     val updatedAt: String,
+    val clientUuid: String? = null,
+) {
+    val isLocal: Boolean get() = clientUuid != null
+}
+
+/** A farmer registered offline, waiting to upload. Deleted once the server accepts it. */
+@Entity(tableName = "pending_farmers")
+data class PendingFarmerEntity(
+    @PrimaryKey val clientUuid: String,
+    val fullName: String,
+    val nationalId: String,
+    val phone: String,
+    val village: String,
+    val ward: String,
+    val county: String,
+    val farmSizeAcres: String?,
+    val crops: String,
+    val groupName: String,
+    val consentData: Boolean,
+    val consentSms: Boolean,
+    val createdAtMillis: Long,
+    val state: SyncState = SyncState.PENDING,
+    val error: String? = null,
+    val attempts: Int = 0,
+    /** Set when the farmer was registered offline; [farmerCode] stays empty until that farmer uploads. */
+    val farmerClientUuid: String? = null,
 )
 
 @Entity(tableName = "prices", primaryKeys = ["crop", "variety", "grade"])
@@ -50,4 +81,6 @@ data class DeliveryEntity(
     val amount: String? = null,
     val error: String? = null,
     val attempts: Int = 0,
+    /** Set when the farmer was registered offline; [farmerCode] stays empty until that farmer uploads. */
+    val farmerClientUuid: String? = null,
 )
