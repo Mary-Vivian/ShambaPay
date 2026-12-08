@@ -113,6 +113,8 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to publish the test APK as a release download
     defaults:
       run:
         working-directory: android
@@ -135,6 +137,20 @@ jobs:
         with:
           name: shambapay-clerk-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      # Artifacts download as zip files, which phones cannot install. Also publish the
+      # debug APK as a plain .apk on a pre-release, replaced on every build:
+      # https://github.com/<owner>/<repo>/releases/download/clerk-app-latest/shambapay-clerk.apk
+      - name: Publish the test APK as a direct download
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk shambapay-clerk.apk
+          gh release view clerk-app-latest > /dev/null 2>&1 || gh release create clerk-app-latest \
+            --prerelease --target "${{ github.sha }}" --title "Clerk app, latest test build" \
+            --notes "Debug build of the clerk app from the latest CI run, for testing on a phone. Not for the Play Store."
+          gh release upload clerk-app-latest shambapay-clerk.apk --clobber
+          echo "Built from ${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_STEP_SUMMARY"
       # Release build with R8 shrinking. Signed when the repository has these secrets:
       # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
       # Optional: SHAMBAPAY_API_URL (production API) and SHAMBAPAY_SENTRY_DSN (crash reports).
