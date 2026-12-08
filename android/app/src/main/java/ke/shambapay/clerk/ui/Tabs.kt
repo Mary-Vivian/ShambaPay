@@ -155,6 +155,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, photoUrl: String?) {
                     Text("Choose your collection point", style = MaterialTheme.typography.titleMedium, color = Palette.Amber)
                     Text("Your business has more than one. Pick the one this phone is at, so new farmers are registered there.",
                         style = MaterialTheme.typography.bodySmall, color = Palette.Ink)
+                    Text("Choose now  ›", style = MaterialTheme.typography.labelLarge, color = Palette.Amber,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -243,7 +245,7 @@ private fun UploadCard(ui: HomeUi, actions: HomeActions) {
                 Text("Uploads", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f))
                 Text(
                     when {
-                        rejected > 0 -> "$rejected need fixing"
+                        rejected > 0 -> "$rejected ${if (rejected == 1) "needs" else "need"} fixing"
                         ui.unsynced > 0 -> "${ui.unsynced} waiting"
                         else -> "All uploaded"
                     },
@@ -394,7 +396,7 @@ fun FarmersContent(
         }
         item {
             SummaryStrip(
-                listOf("${farmers.count { !it.isLocal }}" to "on this phone", "${pending.size}" to "new, not uploaded", "$rejected" to "need fixing"),
+                listOf("${farmers.count { !it.isLocal }}" to "on this phone", "${pending.size}" to "new, not uploaded", "$rejected" to if (rejected == 1) "needs fixing" else "need fixing"),
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
             )
         }

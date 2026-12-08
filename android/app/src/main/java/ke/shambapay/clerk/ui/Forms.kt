@@ -214,7 +214,15 @@ fun RecordContent(
     val isAvocado = crop == "avocado"
     val dm = dryMatter.toBigDecimalOrNull()
     val weighed = net != null && net > BigDecimal.ZERO
-    val valid = farmer != null && price != null && weighed && (!isAvocado || (dm != null && maturity != null))
+    val qualityDone = !isAvocado || (dm != null && maturity != null)
+    val valid = farmer != null && price != null && weighed && qualityDone
+    val missing = when {
+        farmer == null -> "Pick the farmer to save."
+        price == null -> "Pick the produce, variety and grade to save."
+        !weighed -> "Type the gross weight to save."
+        !qualityDone -> "Add the dry matter % and the maturity test to save."
+        else -> null
+    }
 
     FormScaffold(
         kicker = if (editing) "The server rejected this delivery" else "Works without signal",
@@ -232,9 +240,10 @@ fun RecordContent(
                         Text(kes(net * BigDecimal(price.pricePerKg)), style = MaterialTheme.typography.titleLarge, color = Palette.Leaf700)
                     }
                 }
-            } else {
-                Text("Pick the farmer, the produce and the weight to save.", style = MaterialTheme.typography.bodySmall,
-                    color = Palette.Muted, modifier = Modifier.padding(bottom = 10.dp))
+            }
+            if (missing != null) {
+                Text(missing, style = MaterialTheme.typography.bodySmall,
+                    color = if (weighed && price != null) Palette.Amber else Palette.Muted, modifier = Modifier.padding(bottom = 10.dp))
             }
             PrimaryButton(
                 if (editing) "Save and upload again" else "Save delivery",
@@ -319,13 +328,18 @@ fun RecordContent(
             }
         }
 
-        StepCard(3, "Weight", weighed) {
+        StepCard(3, if (isAvocado) "Weight and quality" else "Weight", weighed && qualityDone) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppTextField(crates, { crates = it.filter(Char::isDigit) }, "Crates", Modifier.weight(1f), KeyboardType.Number)
                 AppTextField(gross, { gross = it }, "Gross kg", Modifier.weight(1f), KeyboardType.Decimal)
                 AppTextField(tare, { tare = it }, "Tare kg", Modifier.weight(1f), KeyboardType.Decimal, placeholder = tareKg.toPlainString())
             }
-            Text("Tare is ${TARE_PER_CRATE} kg per crate unless you type it.", style = MaterialTheme.typography.bodySmall, color = Palette.Muted)
+            val crateCount = crates.toIntOrNull() ?: 0
+            Text(
+                if (tare.isBlank() && crateCount > 0) "Tare ${kg(tareKg)} kg: $TARE_PER_CRATE kg for each of $crateCount crates. Type a tare to change it."
+                else "Tare is $TARE_PER_CRATE kg per crate unless you type it.",
+                style = MaterialTheme.typography.bodySmall, color = Palette.Muted,
+            )
             if (isAvocado) {
                 Spacer(Modifier.height(10.dp))
                 AppTextField(dryMatter, { dryMatter = it }, "Dry matter %", keyboard = KeyboardType.Decimal)

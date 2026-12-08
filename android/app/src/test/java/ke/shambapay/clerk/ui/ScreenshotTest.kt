@@ -131,7 +131,7 @@ class ScreenshotTest {
     @Test
     fun receipt() = shoot("12-receipt") {
         val d = Samples.deliveries[1]
-        ReceiptContent(d, ke.shambapay.clerk.data.Receipt.text(d, "Jane Clerk", "Kangema buying centre"), "254712345678", {}, {}, {}, {}, {}, {})
+        ReceiptContent(d, ke.shambapay.clerk.data.Receipt.text(d, "Jane Clerk", "Kangema buying centre"), "254722100200", {}, {}, {}, {}, {}, {})
     }
 }
 

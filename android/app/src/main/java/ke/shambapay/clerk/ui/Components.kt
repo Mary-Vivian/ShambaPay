@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -407,25 +410,30 @@ fun DeliveryCard(d: DeliveryEntity, onClick: () -> Unit, modifier: Modifier = Mo
             CropBadge(d.crop, 56.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("${d.farmerCode.ifEmpty { "New farmer" }} · ${timeLabel(d.createdAtMillis)}",
-                    style = MaterialTheme.typography.labelSmall, color = Palette.Muted)
+                // The status pill shares the top line with the code and time, so the name and
+                // amount below get the full width and never wrap mid-figure.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${d.farmerCode.ifEmpty { "New farmer" }} · ${timeLabel(d.createdAtMillis)}",
+                        style = MaterialTheme.typography.labelSmall, color = Palette.Muted, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    val (text, tone) = d.status()
+                    StatusPill(text, tone)
+                }
                 Text(d.farmerName, style = MaterialTheme.typography.titleMedium, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${produce(d.crop, d.variety)} · ${label(d.grade)}", style = MaterialTheme.typography.bodySmall, color = Palette.Muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Row {
-                    Text("${kg(d.net())} kg", style = MaterialTheme.typography.labelLarge, color = Palette.Ink, fontWeight = FontWeight.SemiBold)
-                    d.value()?.let {
-                        Text("  ·  ${if (d.amount == null) "≈ " else ""}${kes(it)}", style = MaterialTheme.typography.labelLarge, color = Palette.Muted)
-                    }
-                }
+                val amount = d.value()?.let { "  ·  ${if (d.amount == null) "≈ " else ""}${kes(it)}" }.orEmpty()
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = Palette.Ink, fontWeight = FontWeight.SemiBold)) { append("${kg(d.net())} kg") }
+                        withStyle(SpanStyle(color = Palette.Muted)) { append(amount) }
+                    },
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
-            Column(horizontalAlignment = Alignment.End) {
-                val (text, tone) = d.status()
-                StatusPill(text, tone)
-                Spacer(Modifier.height(10.dp))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.Muted)
-            }
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.Muted)
         }
         if (d.state == SyncState.ERROR && d.error != null) {
             Text(d.error, style = MaterialTheme.typography.bodySmall, color = Palette.Red, modifier = Modifier.padding(top = 8.dp))
@@ -440,13 +448,17 @@ fun FarmerCard(name: String, subtitle: String, onClick: () -> Unit, modifier: Mo
             Avatar(name, 48.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = MaterialTheme.typography.titleMedium, color = Palette.Ink, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (status != null) {
+                        Spacer(Modifier.width(8.dp))
+                        StatusPill(status.first, status.second)
+                    }
+                }
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (status != null) {
-                StatusPill(status.first, status.second)
-                Spacer(Modifier.width(6.dp))
-            }
+            Spacer(Modifier.width(4.dp))
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.Muted)
         }
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = Palette.Red, modifier = Modifier.padding(top = 8.dp))
