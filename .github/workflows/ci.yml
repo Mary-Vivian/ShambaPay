@@ -67,6 +67,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # Unit tests also check the Room migration against the schema Room generates.
       - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+        env:
+          VERSION_CODE: ${{ github.run_number }}
       - name: Show the Room schema if the migration test failed
         if: failure()
         run: |
@@ -75,3 +77,27 @@ jobs:
         with:
           name: shambapay-clerk-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      # Release build with R8 shrinking. Signed when the repository has these secrets:
+      # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+      # Optional: SHAMBAPAY_API_URL (production API) and SHAMBAPAY_SENTRY_DSN (crash reports).
+      - name: Release build (APK and Play Store bundle)
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SHAMBAPAY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SHAMBAPAY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SHAMBAPAY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SHAMBAPAY_API_URL: ${{ secrets.SHAMBAPAY_API_URL }}
+          SHAMBAPAY_SENTRY_DSN: ${{ secrets.SHAMBAPAY_SENTRY_DSN }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export SHAMBAPAY_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          fi
+          ./gradlew --no-daemon assembleRelease bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shambapay-clerk-release
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab

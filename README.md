@@ -106,6 +106,12 @@ The farmer portal is at http://localhost:3000/portal/mavuno-fresh. A farmer ente
 
 Open `android/` in Android Studio (Ladybug or newer), let Gradle sync, and run on an emulator. The default server address `http://10.0.2.2:8000/api/v1/` reaches the API running on your laptop. Sign in as a clerk once with signal; after that, deliveries can be recorded in airplane mode and upload when the phone is back online. CI builds a debug APK on every push (Actions tab, artifact `shambapay-clerk-debug-apk`).
 
+**Release builds.** CI also builds a shrunk release APK and a Play Store bundle (`shambapay-clerk-release`). They are signed when the repository has these GitHub secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Two optional secrets: `SHAMBAPAY_API_URL` puts the production API address in the app so clerks do not type it, and `SHAMBAPAY_SENTRY_DSN` turns on crash reports to Sentry (no farmer names or phone numbers are sent). The version code is the CI run number. To build locally, set the same names as environment variables or in `~/.gradle/gradle.properties` (`SHAMBAPAY_KEYSTORE_FILE` points at the `.jks`), then `./gradlew bundleRelease`.
+
+Create the upload key once with `keytool -genkeypair -v -keystore shambapay-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`, keep it and its passwords outside the repository, and back it up.
+
+**Play Store internal testing.** Needs a Google Play developer account. Create the app in Play Console, turn on Play App Signing, upload the `.aab` from the CI artifact to Testing, Internal testing, and add the clerks' Google accounts as testers. Play requires a privacy policy URL and a Data safety form; the app collects farmer names, phone numbers, national IDs and delivery weights for the business's own payments.
+
 ### Tests
 
 ```bash
