@@ -164,7 +164,6 @@ fun readableErrors(errors: JsonElement?): String {
         }
         is JsonArray -> e.flatMap(::flatten)
         is JsonPrimitive -> listOf(e.content)
-        else -> emptyList()
     }
     return errors?.let(::flatten)?.joinToString("; ")?.ifBlank { null } ?: "Rejected by server"
 }

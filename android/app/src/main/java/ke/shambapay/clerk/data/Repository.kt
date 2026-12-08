@@ -77,6 +77,11 @@ class Repository(private val db: AppDatabase, val session: Session) {
         return local
     }
 
+    fun delivery(clientUuid: String) = db.deliveries().watch(clientUuid)
+
+    /** The farmer's M-Pesa phone for sending the receipt from this phone, if known here. */
+    suspend fun farmerPhone(d: DeliveryEntity): String? = db.farmers().find(d.farmerCode, d.farmerClientUuid)?.phone
+
     suspend fun pendingFarmer(clientUuid: String) = db.pendingFarmers().get(clientUuid)
 
     /** Upload farmers registered offline. Their waiting deliveries get the new farmer code. */
@@ -124,6 +129,7 @@ class Repository(private val db: AppDatabase, val session: Session) {
             clientUuid = UUID.randomUUID().toString(),
             farmerCode = farmer.farmerCode,
             farmerClientUuid = farmer.clientUuid,
+            estimatedPricePerKg = price.pricePerKg,
             farmerName = farmer.fullName,
             crop = price.crop,
             variety = price.variety,

@@ -33,6 +33,9 @@ interface FarmerDao {
 
     @Query("SELECT * FROM farmers WHERE phone = :phone LIMIT 1")
     suspend fun byPhone(phone: String): FarmerEntity?
+
+    @Query("SELECT * FROM farmers WHERE (:code != '' AND farmerCode = :code) OR (:clientUuid IS NOT NULL AND clientUuid = :clientUuid) LIMIT 1")
+    suspend fun find(code: String, clientUuid: String?): FarmerEntity?
 }
 
 @Dao
@@ -81,6 +84,9 @@ interface DeliveryDao {
 
     @Query("SELECT * FROM deliveries ORDER BY createdAtMillis DESC LIMIT 200")
     fun recent(): Flow<List<DeliveryEntity>>
+
+    @Query("SELECT * FROM deliveries WHERE clientUuid = :clientUuid")
+    fun watch(clientUuid: String): Flow<DeliveryEntity?>
 
     /** Rows still to upload. A row the server rejected is retried at most 5 times. */
     @Query(

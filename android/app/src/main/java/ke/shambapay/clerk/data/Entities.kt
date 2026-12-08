@@ -43,6 +43,8 @@ data class PendingFarmerEntity(
     val attempts: Int = 0,
     /** Set when the farmer was registered offline; [farmerCode] stays empty until that farmer uploads. */
     val farmerClientUuid: String? = null,
+    /** Price per kg on the phone when saved, for the receipt given at the scale. The server's price is final. */
+    val estimatedPricePerKg: String? = null,
 )
 
 @Entity(tableName = "prices", primaryKeys = ["crop", "variety", "grade"])
@@ -83,4 +85,6 @@ data class DeliveryEntity(
     val attempts: Int = 0,
     /** Set when the farmer was registered offline; [farmerCode] stays empty until that farmer uploads. */
     val farmerClientUuid: String? = null,
+    /** Price per kg on the phone when saved, for the receipt given at the scale. The server's price is final. */
+    val estimatedPricePerKg: String? = null,
 )

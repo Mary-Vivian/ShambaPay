@@ -45,7 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +65,7 @@ import ke.shambapay.clerk.data.DeliveryEntity
 import ke.shambapay.clerk.data.FarmerEntity
 import ke.shambapay.clerk.data.FarmerForm
 import ke.shambapay.clerk.data.PriceEntity
+import ke.shambapay.clerk.data.Receipt
 import ke.shambapay.clerk.data.SyncState
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -86,9 +90,18 @@ fun ShambaPayRoot(vm: AppViewModel = viewModel()) {
             NavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(vm, s.userName ?: "", s.collectionPoint, onRecord = { nav.navigate("record") },
-                        onFixFarmer = { nav.navigate("register?edit=$it") })
+                        onFixFarmer = { nav.navigate("register?edit=$it") },
+                        onOpenDelivery = { nav.navigate("receipt/$it") })
                 }
-                composable("record") { RecordScreen(vm, onDone = { nav.popBackStack() }, onRegister = { nav.navigate("register") }) }
+                composable("record") {
+                    RecordScreen(vm, onDone = { nav.popBackStack() }, onRegister = { nav.navigate("register") },
+                        onSaved = { nav.navigate("receipt/${it.clientUuid}") })
+                }
+                composable("receipt/{id}") { entry ->
+                    ReceiptScreen(vm, entry.arguments?.getString("id") ?: "", s.userName, s.collectionPoint,
+                        onNext = { nav.popBackStack() },
+                        onHome = { nav.popBackStack("home", inclusive = false) })
+                }
                 composable("register?edit={edit}", arguments = listOf(navArgument("edit") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
                     RegisterFarmerScreen(vm, entry.arguments?.getString("edit"), onDone = { nav.popBackStack() })
                 }
@@ -139,7 +152,10 @@ fun LoginScreen(vm: AppViewModel, defaultUrl: String) {
 }
 
 @Composable
-fun HomeScreen(vm: AppViewModel, name: String, point: String?, onRecord: () -> Unit, onFixFarmer: (String) -> Unit) {
+fun HomeScreen(
+    vm: AppViewModel, name: String, point: String?, onRecord: () -> Unit, onFixFarmer: (String) -> Unit,
+    onOpenDelivery: (String) -> Unit,
+) {
     val recent by vm.recent.collectAsState()
     val newFarmers by vm.pendingFarmers.collectAsState()
     val unsynced by vm.unsynced.collectAsState()
@@ -193,15 +209,15 @@ fun HomeScreen(vm: AppViewModel, name: String, point: String?, onRecord: () -> U
                 Text("No deliveries yet. Tap + to record one.", Modifier.padding(16.dp))
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(recent, key = { it.clientUuid }) { d -> DeliveryRow(d); HorizontalDivider() }
+                items(recent, key = { it.clientUuid }) { d -> DeliveryRow(d) { onOpenDelivery(d.clientUuid) }; HorizontalDivider() }
             }
         }
     }
 }
 
 @Composable
-private fun DeliveryRow(d: DeliveryEntity) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+private fun DeliveryRow(d: DeliveryEntity, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${d.farmerCode.ifEmpty { "New farmer" }} · ${d.farmerName}", fontWeight = FontWeight.Medium)
             val (text, color) = when (d.state) {
@@ -219,7 +235,7 @@ private fun DeliveryRow(d: DeliveryEntity) {
 }
 
 @Composable
-fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit) {
+fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit, onSaved: (DeliveryEntity) -> Unit) {
     val prices by vm.prices.collectAsState()
     val results by vm.farmerResults.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -326,8 +342,9 @@ fun RecordScreen(vm: AppViewModel, onDone: () -> Unit, onRegister: () -> Unit) {
                 onClick = {
                     val ff = farmer ?: return@Button
                     val pp = price ?: return@Button
-                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null) {
+                    vm.save(ff, pp, crates.toIntOrNull() ?: 0, grossKg!!, tareKg, if (isAvocado) dm else null, if (isAvocado) maturity else null) { saved ->
                         farmer = null; query = ""; gross = ""; tare = ""; crates = ""; dryMatter = ""; maturity = null
+                        onSaved(saved)
                     }
                 },
                 enabled = valid,
@@ -396,6 +413,49 @@ fun RegisterFarmerScreen(vm: AppViewModel, editing: String?, onDone: () -> Unit)
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (editing == null) "Save and record delivery" else "Save and upload again") }
+        }
+    }
+}
+
+@Composable
+fun ReceiptScreen(vm: AppViewModel, clientUuid: String, clerk: String?, point: String?, onNext: () -> Unit, onHome: () -> Unit) {
+    val delivery by remember(clientUuid) { vm.delivery(clientUuid) }.collectAsState(initial = null)
+    val d = delivery
+    var phone by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(d?.farmerCode, d?.farmerClientUuid) { if (d != null) phone = vm.farmerPhone(d) }
+    val context = LocalContext.current
+    val text = d?.let { Receipt.text(it, clerk, point) } ?: ""
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Receipt") }, navigationIcon = { TextButton(onClick = onHome) { Text("Home") } }) }) { pad ->
+        Column(
+            Modifier.padding(pad).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (d == null) {
+                Text("Loading…")
+                return@Column
+            }
+            Card(Modifier.fillMaxWidth()) { Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+            if (d.receiptNo == null) {
+                Text("Show this to the farmer now. The official SMS receipt with the receipt number follows when the phone uploads.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Button(
+                onClick = {
+                    val to = phone?.let { "+$it" } ?: ""
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$to")).putExtra("sms_body", text)
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (phone != null) "Send by SMS to +$phone" else "Send by SMS") }
+            OutlinedButton(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    runCatching { context.startActivity(Intent.createChooser(send, "Share receipt")) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Share or print") }
+            Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) { Text("Next delivery") }
         }
     }
 }

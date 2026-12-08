@@ -17,7 +17,7 @@ class Converters {
     fun toState(value: String): SyncState = SyncState.valueOf(value)
 }
 
-/** Version 2: offline farmer registration (pending_farmers, farmers.clientUuid, deliveries.farmerClientUuid). */
+/** Version 2: offline farmer registration (pending_farmers, farmers.clientUuid, deliveries.farmerClientUuid) and receipts at the scale (deliveries.estimatedPricePerKg). */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_1_2_SQL.forEach(db::execSQL)
@@ -28,6 +28,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
 val MIGRATION_1_2_SQL = listOf(
     "ALTER TABLE `farmers` ADD COLUMN `clientUuid` TEXT",
     "ALTER TABLE `deliveries` ADD COLUMN `farmerClientUuid` TEXT",
+    "ALTER TABLE `deliveries` ADD COLUMN `estimatedPricePerKg` TEXT",
     PENDING_FARMERS_CREATE_SQL,
 )
 

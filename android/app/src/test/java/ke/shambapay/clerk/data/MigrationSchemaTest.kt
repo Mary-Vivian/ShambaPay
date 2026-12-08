@@ -33,7 +33,7 @@ class MigrationSchemaTest {
 
     @Test
     fun addedColumnsAreNullableText() {
-        for ((table, column) in listOf("farmers" to "clientUuid", "deliveries" to "farmerClientUuid")) {
+        for ((table, column) in listOf("farmers" to "clientUuid", "deliveries" to "farmerClientUuid", "deliveries" to "estimatedPricePerKg")) {
             val field = entity(table)["fields"]!!.jsonArray.map { it.jsonObject }.first { it["columnName"]!!.jsonPrimitive.content == column }
             assertEquals("TEXT", field["affinity"]!!.jsonPrimitive.content)
             assertEquals(false, field["notNull"]!!.jsonPrimitive.boolean)

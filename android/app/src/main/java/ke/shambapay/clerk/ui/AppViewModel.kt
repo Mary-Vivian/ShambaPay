@@ -63,13 +63,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(
         farmer: FarmerEntity, price: PriceEntity, crates: Int, gross: BigDecimal, tare: BigDecimal,
-        dryMatter: BigDecimal?, maturityPass: Boolean?, onSaved: () -> Unit,
+        dryMatter: BigDecimal?, maturityPass: Boolean?, onSaved: (DeliveryEntity) -> Unit,
     ) = viewModelScope.launch {
-        repo.saveDelivery(farmer, price, crates, gross, tare, dryMatter, maturityPass)
+        val d = repo.saveDelivery(farmer, price, crates, gross, tare, dryMatter, maturityPass)
         SyncWorker.syncNow(getApplication())
         _message.value = "Saved for ${farmer.fullName}. It uploads when there is signal."
-        onSaved()
+        onSaved(d)
     }
+
+    fun delivery(clientUuid: String) = repo.delivery(clientUuid)
+
+    suspend fun farmerPhone(d: DeliveryEntity) = repo.farmerPhone(d)
 
     /** Farmer picked for the next delivery, e.g. one just registered. */
     private val _selectedFarmer = MutableStateFlow<FarmerEntity?>(null)
