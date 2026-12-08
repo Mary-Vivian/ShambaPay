@@ -248,7 +248,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 - CSV and PDF exports are recorded in the audit log.
 
 **Hosting**
-- `render.yaml` deploys the API, a Celery worker, PostgreSQL and Key Value (Redis) on Render. The Next.js app deploys to Vercel with `web/` as the root directory and `NEXT_PUBLIC_API_URL` set. Railway or Fly.io work the same way with the two Dockerfiles. Check each host's current free tier and pricing before choosing.
+- **Free hosting (what `render.yaml` sets up):** the API on a free Render web service, the database on a free Neon Postgres (Render's free Postgres is deleted after 30 days; Neon's free tier does not expire), no Redis and no worker (`CELERY_TASK_ALWAYS_EAGER=1` runs jobs inside the request), and the web app on Vercel's free Hobby plan. No card is needed for any of them. Limits: the API sleeps after 15 minutes idle and takes about a minute to wake, the 5-minute M-Pesa status check does not run (use "Check now"), and Neon gives 0.5 GB. This is fine for a portfolio demo with the mock M-Pesa, not for real payments. Steps:
+  1. Create a free project at neon.tech and copy its connection string.
+  2. In Render: New, Blueprint, pick this repo. Paste the Neon string as `DATABASE_URL`, and leave `CORS_ALLOWED_ORIGINS` and `MPESA_CALLBACK_BASE_URL` for after the first deploy. `SEED_DEMO=1` loads the demo accounts.
+  3. In Vercel: import the repo, root directory `web`, environment variable `NEXT_PUBLIC_API_URL=https://<render service>.onrender.com/api/v1`.
+  4. Back in Render, set `CORS_ALLOWED_ORIGINS` to the Vercel address (the farmer portal calls the API from the browser) and `MPESA_CALLBACK_BASE_URL` to the Render address.
+  5. On the phone, type `https://<render service>.onrender.com/api/v1/` as the server address on the sign-in screen.
+- **Paid hosting, for a real client:** add a Celery worker running `celery -A config worker --beat` (one instance), Redis (Render Key Value or Upstash), set `CELERY_TASK_ALWAYS_EAGER=0`, `USE_REDIS_CACHE=1` and `REDIS_URL`, and use a database with backups. Railway or Fly.io work the same way with the two Dockerfiles. Check each host's current pricing before choosing.
 - Daraja needs a public HTTPS callback URL even in development: run `ngrok http 8000` or `cloudflared tunnel --url http://localhost:8000` and put that address in `MPESA_CALLBACK_BASE_URL`.
 
 **Left out**, as the spec says: USSD, AI features, multi-currency, tax rules, and anything that needs real money.
