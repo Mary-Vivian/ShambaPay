@@ -1,5 +1,7 @@
 package ke.shambapay.clerk.data
 
+import java.net.URI
+
 /** The same rules the API applies, so most mistakes are caught on the phone, offline. */
 object Validation {
     private val phoneRe = Regex("^254[17]\\d{8}$")
@@ -14,6 +16,32 @@ object Validation {
 
     /** National ID: 6 to 10 digits, spaces ignored. */
     fun normalizeNationalId(raw: String): String? = raw.filterNot { it.isWhitespace() }.takeIf { Regex("^\\d{6,10}$").matches(it) }
+
+    /** Hosts the phone may reach over plain http (see network_security_config.xml). */
+    private val plainHttpHosts = setOf("10.0.2.2", "localhost")
+
+    /**
+     * Turns a typed server address into the API base URL the app calls. Adds https:// when no
+     * scheme is typed, switches http to https for real servers (the phone refuses plain http to
+     * them), and adds /api/v1/ when only the host was typed. Anything it cannot parse is returned
+     * trimmed, for the network layer to reject with its own message.
+     */
+    fun normalizeApiUrl(raw: String): String {
+        var s = raw.trim()
+        if (s.isEmpty()) return s
+        if (!s.contains("://")) s = "https://$s"
+        val uri = runCatching { URI(s) }.getOrNull() ?: return s
+        val host = uri.host?.lowercase() ?: return s
+        val scheme = uri.scheme.lowercase().let { if (it == "http" && host !in plainHttpHosts) "https" else it }
+        val port = if (uri.port != -1) ":${uri.port}" else ""
+        val path = (uri.rawPath ?: "").trimEnd('/')
+        val apiPath = when {
+            path.isEmpty() -> "/api/v1"
+            path.endsWith("/api") -> "$path/v1"
+            else -> path
+        }
+        return "$scheme://$host$port$apiPath/"
+    }
 }
 
 data class FarmerForm(

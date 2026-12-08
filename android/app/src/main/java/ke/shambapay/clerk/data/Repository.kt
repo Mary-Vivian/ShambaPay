@@ -19,7 +19,8 @@ class Repository(private val db: AppDatabase, val session: Session) {
 
     private suspend fun api(): ShambaApi = ApiFactory.create(session.current().apiUrl, session)
 
-    suspend fun login(apiUrl: String, email: String, password: String) {
+    suspend fun login(typedUrl: String, email: String, password: String) {
+        val apiUrl = Validation.normalizeApiUrl(typedUrl)
         val r = ApiFactory.create(apiUrl, session).login(LoginRequest(email.trim().lowercase(), password))
         require(r.user.role == "clerk" || r.user.role == "owner") { "The phone app is for clerks. Accountants use the web app." }
         // A different clerk may have used this phone: start the farmer cache afresh,

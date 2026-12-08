@@ -115,6 +115,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write  # to publish the test APK as a release download
+    env:
+      # The server address the app's sign-in screen starts with, in debug and release builds:
+      # the free Render API, unless the repository has a SHAMBAPAY_API_URL secret.
+      SHAMBAPAY_API_URL: ${{ secrets.SHAMBAPAY_API_URL || 'https://shambapay-api.onrender.com/api/v1/' }}
     defaults:
       run:
         working-directory: android
@@ -153,7 +157,7 @@ jobs:
           echo "Built from ${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_STEP_SUMMARY"
       # Release build with R8 shrinking. Signed when the repository has these secrets:
       # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
-      # Optional: SHAMBAPAY_API_URL (production API) and SHAMBAPAY_SENTRY_DSN (crash reports).
+      # Optional: SHAMBAPAY_SENTRY_DSN (crash reports). SHAMBAPAY_API_URL is set for the whole job above.
       - name: Release build (APK and Play Store bundle)
         env:
           VERSION_CODE: ${{ github.run_number }}
@@ -161,7 +165,6 @@ jobs:
           SHAMBAPAY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SHAMBAPAY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SHAMBAPAY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          SHAMBAPAY_API_URL: ${{ secrets.SHAMBAPAY_API_URL }}
           SHAMBAPAY_SENTRY_DSN: ${{ secrets.SHAMBAPAY_SENTRY_DSN }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then

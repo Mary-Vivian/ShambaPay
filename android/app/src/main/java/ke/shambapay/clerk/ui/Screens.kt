@@ -146,11 +146,12 @@ fun LoginScreen(vm: AppViewModel, defaultUrl: String) {
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text("Ask your administrator. The emulator default reaches a laptop at 10.0.2.2.") },
+                supportingText = { Text("Filled in for you. Change it only if your administrator gives you another address.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             Button(onClick = { vm.login(url, email, password) }, enabled = !busy && email.isNotBlank() && password.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text(if (busy) "Signing in…" else "Sign in")
             }
+            if (busy) Text("The first sign-in of the day can take up to a minute while the server wakes up.", style = MaterialTheme.typography.bodySmall)
             Text("Sign in needs a connection once, to download farmers and prices.", style = MaterialTheme.typography.bodySmall)
         }
     }

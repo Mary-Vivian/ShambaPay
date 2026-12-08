@@ -173,7 +173,8 @@ object ApiFactory {
     fun create(baseUrl: String, session: Session): ShambaApi {
         val url = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
         val converter = json.asConverterFactory("application/json".toMediaType())
-        val plain = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        // A free-plan server sleeps when unused and can take about a minute to answer the first call.
+        val plain = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(100, TimeUnit.SECONDS).build()
         val refreshApi = Retrofit.Builder().baseUrl(url).client(plain).addConverterFactory(converter).build().create(RefreshApi::class.java)
 
         val client = plain.newBuilder()

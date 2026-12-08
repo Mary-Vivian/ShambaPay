@@ -23,4 +23,17 @@ class ValidationTest {
         assertEquals(emptyMap<String, String>(), ok.errors())
         assertTrue("farmSizeAcres" in ok.copy(farmSizeAcres = "big").errors())
     }
+
+    @Test
+    fun serverAddressGetsSchemeAndApiPath() {
+        val live = "https://shambapay-api.onrender.com/api/v1/"
+        assertEquals(live, Validation.normalizeApiUrl("shambapay-api.onrender.com"))
+        assertEquals(live, Validation.normalizeApiUrl(" https://shambapay-api.onrender.com/api/v1 "))
+        assertEquals(live, Validation.normalizeApiUrl("Https://Shambapay-api.onrender.com/"))
+        assertEquals(live, Validation.normalizeApiUrl("http://shambapay-api.onrender.com/api/v1/"))
+        assertEquals(live, Validation.normalizeApiUrl("https://shambapay-api.onrender.com/api"))
+        // The emulator and laptop addresses keep plain http and their port.
+        assertEquals("http://10.0.2.2:8000/api/v1/", Validation.normalizeApiUrl("http://10.0.2.2:8000/api/v1/"))
+        assertEquals("http://localhost:8000/api/v1/", Validation.normalizeApiUrl("http://localhost:8000"))
+    }
 }

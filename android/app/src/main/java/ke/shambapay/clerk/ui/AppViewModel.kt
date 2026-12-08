@@ -17,8 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 import java.math.BigDecimal
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as ShambaPayApp).repository
@@ -49,9 +52,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             repo.refreshReferenceData()
             SyncWorker.syncNow(getApplication())
         } catch (e: HttpException) {
-            _message.value = if (e.code() == 401) "Wrong email or password." else "Server error ${e.code()}."
+            _message.value = when (e.code()) {
+                401 -> "Wrong email or password."
+                404, 405 -> "No ShambaPay server answers at that address. Use the server address from your administrator, not the website address."
+                429 -> "Too many sign-in attempts. Wait a minute and try again."
+                else -> "Server error ${e.code()}. Try again in a minute."
+            }
+        } catch (e: SerializationException) {
+            _message.value = "That address is not a ShambaPay server. Check the server address."
         } catch (e: IllegalArgumentException) {
             _message.value = e.message
+        } catch (e: SocketTimeoutException) {
+            _message.value = "The server took too long to answer. It sleeps when nobody uses it and can take a minute to wake up. Tap Sign in again."
+        } catch (e: UnknownHostException) {
+            _message.value = "Could not find the server. Check the server address and that the phone has internet."
         } catch (e: Exception) {
             _message.value = "Could not reach the server: ${e.message}"
         } finally {

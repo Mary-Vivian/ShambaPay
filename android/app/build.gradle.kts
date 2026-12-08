@@ -23,8 +23,10 @@ android {
         // CI passes the run number so every uploaded build has a higher version code.
         versionCode = setting("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = setting("VERSION_NAME") ?: "0.2.0"
-        // Emulator alias for the host machine's localhost. Change on the login screen for a real server.
-        buildConfigField("String", "DEFAULT_API_URL", "\"http://10.0.2.2:8000/api/v1/\"")
+        // The server address the sign-in screen starts with. CI sets SHAMBAPAY_API_URL to the live API,
+        // so a phone works without typing it. Without it, the emulator alias for the laptop's localhost.
+        val apiUrl = setting("SHAMBAPAY_API_URL") ?: "http://10.0.2.2:8000/api/v1/"
+        buildConfigField("String", "DEFAULT_API_URL", "\"$apiUrl\"")
         // Crash reports go to Sentry only when a DSN is supplied at build time.
         buildConfigField("String", "SENTRY_DSN", "\"${setting("SHAMBAPAY_SENTRY_DSN") ?: ""}\"")
     }
@@ -48,8 +50,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The production API address, so clerks do not have to type it.
-            setting("SHAMBAPAY_API_URL")?.let { buildConfigField("String", "DEFAULT_API_URL", "\"$it\"") }
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
