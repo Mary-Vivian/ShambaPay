@@ -112,7 +112,10 @@ class Command(BaseCommand):
             return
         rng = random.Random(42)
         org = Organization.objects.create(
-            name="Mavuno Fresh Aggregators (demo)", slug="mavuno-fresh", min_payout=Decimal("100.00"), sms_signature="MavunoFresh",
+            name="Mavuno Fresh Aggregators (demo)",
+            slug="mavuno-fresh",
+            min_payout=Decimal("100.00"),
+            sms_signature="MavunoFresh",
             payouts_enabled=True,
         )
         kangema = CollectionPoint.objects.create(

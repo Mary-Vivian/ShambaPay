@@ -43,7 +43,9 @@ class SignupView(APIView):
 
     def post(self, request):
         if not settings.ALLOW_SIGNUP:
-            return Response({"detail": "New sign-ups are closed. Contact ShambaPay for an account."}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"detail": "New sign-ups are closed. Contact ShambaPay for an account."}, status=status.HTTP_403_FORBIDDEN
+            )
         serializer = SignupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
