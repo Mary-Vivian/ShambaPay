@@ -196,7 +196,7 @@ The spec left these open. Each choice below is implemented and can be changed.
 
 **Accounts and auth**
 - Staff sign in with **email and password**; JWT access tokens last 30 minutes, refresh tokens 7 days with rotation. Login is rate limited (20/minute).
-- The web app keeps tokens in `localStorage`. This is simple and fine for a portfolio; a production deployment should move to httpOnly cookies issued by a Next.js route handler.
+- **The web app never exposes a JWT to page scripts.** Sign-in goes through `/api/auth/login` on the Next.js server, which keeps the access and refresh tokens in httpOnly, SameSite=Lax cookies scoped to `/api` (Secure over HTTPS). Every staff API call goes to `/api/proxy/...`, which adds the token, refreshes it once on a 401, and refuses state-changing requests whose `Origin` is another site. In Docker the proxy reaches Django at `API_INTERNAL_URL` (`http://api:8000/api/v1`); elsewhere it uses `NEXT_PUBLIC_API_URL`. The farmer portal still calls the API directly with its own 12-hour, read-only token.
 - Users are deactivated, never deleted. An owner cannot deactivate themselves.
 - The Android app is for clerks (owners may also use it). Accountants are told to use the web app.
 - The phone keeps only the clerk's own collection point's active farmers. `farmers/lookup/` returns changes since the last sync in pages of 2,000, plus a `removed` list (suspended, or moved to another point) that the phone deletes. Signing in as a different user clears the cache.
