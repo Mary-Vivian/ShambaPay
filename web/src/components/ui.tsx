@@ -1,29 +1,63 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { ReactNode, useEffect } from "react";
+
+import { Icon, IconName } from "./icons";
+import { navItemFor } from "./nav";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, icon }: { title: string; subtitle?: ReactNode; actions?: ReactNode; icon?: IconName }) {
+  const path = usePathname();
+  const name = icon ?? navItemFor(path)?.icon;
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="muted mt-1 text-sm">{subtitle}</p>}
+    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-center gap-4">
+        {name && (
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-leaf-500 to-leaf-800 text-white shadow-card">
+            <Icon name={name} className="h-6 w-6" />
+          </span>
+        )}
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {subtitle && <p className="muted mt-0.5 text-sm">{subtitle}</p>}
+        </div>
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
   );
 }
 
-export function Card({ children, className, title, actions }: { children: ReactNode; className?: string; title?: string; actions?: ReactNode }) {
+export type Tone = "leaf" | "amber" | "sky" | "violet" | "rose";
+
+const toneCls: Record<Tone, string> = {
+  leaf: "bg-leaf-100 text-leaf-700 dark:bg-leaf-900 dark:text-leaf-200",
+  amber: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200",
+  sky: "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-200",
+  violet: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-200",
+  rose: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200",
+};
+
+export function IconBadge({ icon, tone = "leaf", className }: { icon: IconName; tone?: Tone; className?: string }) {
   return (
-    <section className={cx("panel rounded-xl p-4 sm:p-5", className)}>
+    <span className={cx("grid h-10 w-10 shrink-0 place-items-center rounded-xl", toneCls[tone], className)}>
+      <Icon name={icon} className="h-5 w-5" />
+    </span>
+  );
+}
+
+export function Card({ children, className, title, actions, icon, tone }: { children: ReactNode; className?: string; title?: string; actions?: ReactNode; icon?: IconName; tone?: Tone }) {
+  return (
+    <section className={cx("panel rounded-2xl p-4 shadow-card sm:p-5", className)}>
       {(title || actions) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          {title && <h2 className="text-sm font-semibold uppercase tracking-wide muted">{title}</h2>}
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            {icon && <IconBadge icon={icon} tone={tone} className="h-8 w-8 rounded-lg [&_svg]:h-4 [&_svg]:w-4" />}
+            {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
+          </div>
           {actions}
         </div>
       )}
@@ -36,14 +70,14 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "pri
 
 export function Button({ variant = "primary", busy, className, children, disabled, ...rest }: BtnProps) {
   const styles = {
-    primary: "bg-leaf-600 text-white hover:bg-leaf-700",
+    primary: "bg-leaf-600 text-white shadow-sm shadow-leaf-900/20 hover:bg-leaf-700",
     secondary: "panel hover:border-leaf-500",
     danger: "bg-red-600 text-white hover:bg-red-700",
     ghost: "hover:bg-leaf-50 dark:hover:bg-white/5",
   }[variant];
   return (
     <button
-      className={cx("inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50", styles, className)}
+      className={cx("inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50", styles, className)}
       disabled={disabled || busy}
       {...rest}
     >
@@ -104,7 +138,8 @@ const badgeTone: Record<string, string> = {
 
 export function Badge({ value, text }: { value: string; text?: string }) {
   return (
-    <span className={cx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", badgeTone[value] ?? "bg-gray-100 text-gray-700")}>
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", badgeTone[value] ?? "bg-gray-100 text-gray-700")}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
       {text ?? value.replace(/_/g, " ")}
     </span>
   );
@@ -122,11 +157,11 @@ export function Alert({ tone = "error", children }: { tone?: "error" | "success"
 export function Table({ head, children, empty }: { head: ReactNode[]; children: ReactNode; empty?: boolean }) {
   return (
     <div className="-mx-4 overflow-x-auto sm:mx-0">
-      <table className="w-full min-w-[640px] text-sm">
+      <table className="w-full min-w-[640px] text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-leaf-50/60 dark:[&_tbody_tr:hover]:bg-white/5">
         <thead>
-          <tr className="line border-b text-left">
+          <tr className="text-left">
             {head.map((h, i) => (
-              <th key={i} className="muted whitespace-nowrap px-3 py-2 text-xs font-semibold uppercase tracking-wide">{h}</th>
+              <th key={i} className="whitespace-nowrap bg-leaf-50 px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-leaf-700 first:rounded-l-lg last:rounded-r-lg dark:bg-white/5 dark:text-leaf-200">{h}</th>
             ))}
           </tr>
         </thead>
@@ -161,12 +196,15 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   );
 }
 
-export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
+export function Stat({ label, value, hint, icon, tone = "leaf" }: { label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: Tone }) {
   return (
-    <div className="panel rounded-xl p-4">
-      <p className="muted text-xs font-semibold uppercase tracking-wide">{label}</p>
-      <p className="tabular mt-1 text-2xl font-semibold">{value}</p>
-      {hint && <p className="muted mt-1 text-xs">{hint}</p>}
+    <div className="panel flex flex-col items-start gap-3 rounded-2xl p-4 shadow-card sm:flex-row">
+      {icon && <IconBadge icon={icon} tone={tone} />}
+      <div className="min-w-0">
+        <p className="muted text-xs font-medium">{label}</p>
+        <p className="tabular mt-0.5 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</p>
+        {hint && <p className="muted mt-1 text-xs">{hint}</p>}
+      </div>
     </div>
   );
 }

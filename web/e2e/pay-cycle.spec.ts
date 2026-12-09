@@ -23,7 +23,7 @@ test("accountant drafts a pay run, owner approves, M-Pesa pays, no token is read
   expect(cookies.find((c) => c.name === "sp_access")?.httpOnly).toBe(true);
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /access|refresh/.test(k)))).toEqual([]);
 
-  await expect(page.getByText("Cash for the next pay run")).toBeVisible();
+  await expect(page.getByText("Next pay run", { exact: true })).toBeVisible();
 
   await page.goto("/payruns");
   await page.getByRole("button", { name: "New pay run" }).click();

@@ -44,10 +44,10 @@ export default function FarmerPage({ params }: { params: Promise<{ id: string }>
         </>} />
       {act.error && <Alert>{act.error}</Alert>}
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {manager && <Stat label="Balance owed" value={kes(farmer.balance)} />}
-        <Stat label="National ID" value={<span className="text-lg">{farmer.national_id}</span>} />
-        <Stat label="Location" value={<span className="text-lg">{farmer.village || "—"}</span>} hint={[farmer.ward, farmer.county].filter(Boolean).join(", ")} />
-        <Stat label="Farm" value={<span className="text-lg">{farmer.farm_size_acres ? `${farmer.farm_size_acres} acres` : "—"}</span>} hint={farmer.crops.map(label).join(", ")} />
+        {manager && <Stat icon="cash" tone="leaf" label="Balance owed" value={kes(farmer.balance)} />}
+        <Stat icon="audit" tone="sky" label="National ID" value={<span className="text-lg">{farmer.national_id}</span>} />
+        <Stat icon="sprout" tone="amber" label="Location" value={<span className="text-lg">{farmer.village || "—"}</span>} hint={[farmer.ward, farmer.county].filter(Boolean).join(", ")} />
+        <Stat icon="leaf" tone="violet" label="Farm" value={<span className="text-lg">{farmer.farm_size_acres ? `${farmer.farm_size_acres} acres` : "—"}</span>} hint={farmer.crops.map(label).join(", ")} />
       </div>
 
       {manager && st && (

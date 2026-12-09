@@ -115,10 +115,10 @@ export default function PayRunPage({ params }: { params: Promise<{ id: string }>
       {run.status === "draft" && isCreator && <Alert tone="info">You created this run, so someone else (the owner) must approve it.</Alert>}
       {run.status === "draft" && me?.role === "accountant" && !isCreator && <Alert tone="info">Waiting for the owner to approve.</Alert>}
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Total" value={kes(run.total)} hint={`${payments.length} farmers · minimum ${kes(run.min_payout)}`} />
-        <Stat label="Paid" value={run.counts.success} hint={kes(payments.filter((p) => p.status === "success").reduce((s, p) => s + Number(p.amount), 0))} />
-        <Stat label="In flight" value={run.counts.queued + run.counts.sent} />
-        <Stat label="Failed" value={run.counts.failed} />
+        <Stat icon="cash" tone="leaf" label="Total" value={kes(run.total)} hint={`${payments.length} farmers · minimum ${kes(run.min_payout)}`} />
+        <Stat icon="check" tone="leaf" label="Paid" value={run.counts.success} hint={kes(payments.filter((p) => p.status === "success").reduce((s, p) => s + Number(p.amount), 0))} />
+        <Stat icon="clock" tone="sky" label="In flight" value={run.counts.queued + run.counts.sent} />
+        <Stat icon="alert" tone={run.counts.failed ? "rose" : "violet"} label="Failed" value={run.counts.failed} />
       </div>
       <Card>
         <p className="muted mb-3 text-xs">Created by {run.created_by_name} {dateTime(run.created_at)}{run.approved_by_name && ` · approved by ${run.approved_by_name} ${dateTime(run.approved_at)}`}{run.note && ` · ${run.note}`}</p>
