@@ -60,9 +60,11 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_started }
 
+  # --beat also runs the 5-minute check on M-Pesa payments whose callback never arrived.
+  # Keep exactly one worker with --beat, or the schedule fires twice.
   worker:
     build: ./backend
-    command: celery -A config worker --loglevel=info --concurrency=2
+    command: celery -A config worker --beat --schedule /tmp/celerybeat-schedule --loglevel=info --concurrency=2
     env_file:
       - path: .env
         required: false
@@ -76,6 +78,9 @@ services:
       context: ./web
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    environment:
+      # The web server's own route to the API, for the staff session proxy.
+      API_INTERNAL_URL: http://api:8000/api/v1
     ports: ["3000:3000"]
     depends_on:
       api: { condition: service_healthy }

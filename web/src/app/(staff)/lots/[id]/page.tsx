@@ -48,10 +48,10 @@ export default function LotPage({ params }: { params: Promise<{ id: string }> })
         </>} />
       {act.error && <Alert>{act.error}</Alert>}
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Net weight" value={kg(lot.totals.net_kg)} hint={`${lot.totals.deliveries} deliveries · ${lot.totals.farmers} farmers`} />
-        <Stat label="Paid to farmers" value={kes(lot.totals.cost)} />
-        <Stat label="Sale" value={lot.sale ? kes(lot.sale.amount) : "—"} hint={lot.sale ? `${lot.sale.buyer_name} · ${date(lot.sale.sold_at)}` : undefined} />
-        <Stat label="Margin" value={lot.margin ? kes(lot.margin.margin) : "—"} hint={lot.margin ? `${lot.margin.margin_pct}% of revenue` : undefined} />
+        <Stat icon="scale" tone="leaf" label="Net weight" value={kg(lot.totals.net_kg)} hint={`${lot.totals.deliveries} deliveries · ${lot.totals.farmers} farmers`} />
+        <Stat icon="farmers" tone="amber" label="Paid to farmers" value={kes(lot.totals.cost)} />
+        <Stat icon="buyers" tone="sky" label="Sale" value={lot.sale ? kes(lot.sale.amount) : "—"} hint={lot.sale ? `${lot.sale.buyer_name} · ${date(lot.sale.sold_at)}` : undefined} />
+        <Stat icon="reports" tone="violet" label="Margin" value={lot.margin ? kes(lot.margin.margin) : "—"} hint={lot.margin ? `${lot.margin.margin_pct}% of revenue` : undefined} />
       </div>
       {lot.sale && (
         <Card className="mb-6" title="Buyer payment">

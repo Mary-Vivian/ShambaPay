@@ -112,7 +112,11 @@ class Command(BaseCommand):
             return
         rng = random.Random(42)
         org = Organization.objects.create(
-            name="Mavuno Fresh Aggregators (demo)", slug="mavuno-fresh", min_payout=Decimal("100.00"), sms_signature="MavunoFresh"
+            name="Mavuno Fresh Aggregators (demo)",
+            slug="mavuno-fresh",
+            min_payout=Decimal("100.00"),
+            sms_signature="MavunoFresh",
+            payouts_enabled=True,
         )
         kangema = CollectionPoint.objects.create(
             organization=org, name="Kangema Buying Centre", county="Murang'a", location="Kangema town, next to the chief's office"
@@ -257,7 +261,7 @@ class Command(BaseCommand):
             category="transport",
         )
 
-        other = Organization.objects.create(name="Pwani Mango Traders (demo)", slug="pwani-mango")
+        other = Organization.objects.create(name="Pwani Mango Traders (demo)", slug="pwani-mango", payouts_enabled=True)
         User.objects.create_user("owner@pwani.shambapay.test", PASSWORD, name="Hassan Owner", role="owner", organization=other)
 
         self.stdout.write(

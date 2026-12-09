@@ -23,7 +23,11 @@ class Farmer(OrgScopedModel):
     consent_data = models.BooleanField(default=False)
     consent_sms = models.BooleanField(default=False)
     consent_at = models.DateTimeField(null=True, blank=True)
+    language = models.CharField(max_length=2, choices=[("en", "English"), ("sw", "Kiswahili")], default="en")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
+    # Set by the Android app when a clerk registers a farmer offline, so an upload that
+    # is retried after a dropped connection never creates the farmer twice.
+    client_uuid = models.UUIDField(null=True, blank=True, editable=False)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -35,6 +39,7 @@ class Farmer(OrgScopedModel):
             models.UniqueConstraint(fields=["organization", "farmer_code"], name="uniq_farmer_code"),
             models.UniqueConstraint(fields=["organization", "national_id"], name="uniq_farmer_national_id"),
             models.UniqueConstraint(fields=["organization", "mpesa_phone"], name="uniq_farmer_phone"),
+            models.UniqueConstraint(fields=["organization", "client_uuid"], name="uniq_farmer_client_uuid"),
         ]
         indexes = [models.Index(fields=["organization", "full_name"]), models.Index(fields=["status"])]
 

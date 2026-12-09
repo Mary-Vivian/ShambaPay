@@ -6,7 +6,10 @@ from .models import AuditLog, CollectionPoint, Organization, User
 
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
-    list_display = ["name", "slug", "min_payout"]
+    list_display = ["name", "slug", "payouts_enabled", "created_at"]
+    list_editable = ["payouts_enabled"]
+    list_filter = ["payouts_enabled"]
+    search_fields = ["name", "slug"]
     prepopulated_fields = {"slug": ["name"]}
 
 

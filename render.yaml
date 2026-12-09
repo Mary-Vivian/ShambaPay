@@ -1,8 +1,22 @@
-# Render Blueprint: Django API, Celery worker, PostgreSQL and Redis-compatible Key Value.
-# The Next.js app deploys to Vercel (see README). Check Render's current plans and pricing first.
-envVarGroups:
-  - name: shambapay-shared
+# Render Blueprint, free setup: one free web service runs the Django API. The database
+# is a free Neon Postgres (paste its connection string as DATABASE_URL when Render asks),
+# because Render's own free Postgres is deleted after 30 days. There is no Redis and no
+# separate worker: CELERY_TASK_ALWAYS_EAGER=1 runs SMS and M-Pesa jobs inside the request,
+# which is fine with the mock M-Pesa and console SMS. Free services sleep after 15 minutes
+# idle and take about a minute to wake. The web app deploys to Vercel (see README).
+#
+# For a paying client, switch to the paid setup in the README ("Hosting"): a worker with
+# --beat, Redis, and CELERY_TASK_ALWAYS_EAGER=0.
+services:
+  - type: web
+    name: shambapay-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    healthCheckPath: /health/
     envVars:
+      - key: DATABASE_URL
+        sync: false # Neon connection string, ending in ?sslmode=require
       - key: SECRET_KEY
         generateValue: true
       - key: MPESA_CALLBACK_TOKEN
@@ -11,48 +25,21 @@ envVarGroups:
         generateValue: true
       - key: DEBUG
         value: "0"
-      - key: USE_REDIS_CACHE
+      - key: CELERY_TASK_ALWAYS_EAGER
         value: "1"
+      - key: USE_REDIS_CACHE
+        value: "0"
+      - key: SEED_DEMO
+        value: "1" # load the demo businesses and accounts; set to 0 for real data
+      - key: WEB_CONCURRENCY
+        value: "2"
       - key: MPESA_PROVIDER
         value: mock
       - key: SMS_PROVIDER
         value: console
       - key: ALLOWED_HOSTS
-        sync: false
+        value: .onrender.com
       - key: CORS_ALLOWED_ORIGINS
-        sync: false
+        sync: false # your Vercel address, e.g. https://shambapay.vercel.app
       - key: MPESA_CALLBACK_BASE_URL
-        sync: false
-
-services:
-  - type: web
-    name: shambapay-api
-    runtime: docker
-    rootDir: backend
-    healthCheckPath: /health/
-    envVars:
-      - fromGroup: shambapay-shared
-      - key: DATABASE_URL
-        fromDatabase: { name: shambapay-db, property: connectionString }
-      - key: REDIS_URL
-        fromService: { type: keyvalue, name: shambapay-redis, property: connectionString }
-
-  - type: worker
-    name: shambapay-worker
-    runtime: docker
-    rootDir: backend
-    dockerCommand: celery -A config worker --loglevel=info --concurrency=2
-    envVars:
-      - fromGroup: shambapay-shared
-      - key: DATABASE_URL
-        fromDatabase: { name: shambapay-db, property: connectionString }
-      - key: REDIS_URL
-        fromService: { type: keyvalue, name: shambapay-redis, property: connectionString }
-
-  - type: keyvalue
-    name: shambapay-redis
-    ipAllowList: []
-
-databases:
-  - name: shambapay-db
-    databaseName: shambapay
+        sync: false # this service's own address, e.g. https://shambapay-api.onrender.com

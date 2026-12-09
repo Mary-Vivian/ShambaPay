@@ -14,11 +14,17 @@ from apps.pricing.models import PriceListEntry
 @pytest.fixture(autouse=True)
 def _settings(settings):
     settings.CELERY_TASK_ALWAYS_EAGER = True
-    settings.MPESA = {**settings.MPESA, "PROVIDER": "mock", "MOCK_CALLBACK_DELAY_SECONDS": 0, "CALLBACK_TOKEN": "cb-token"}
+    settings.MPESA = {
+        **settings.MPESA,
+        "PROVIDER": "mock",
+        "MOCK_CALLBACK_DELAY_SECONDS": 0,
+        "CALLBACK_TOKEN": "cb-token",
+        "BALANCE_MAX_AGE_MINUTES": 0,
+    }
     settings.SMS = {**settings.SMS, "PROVIDER": "console", "CALLBACK_TOKEN": "sms-token"}
     settings.REST_FRAMEWORK = {
         **settings.REST_FRAMEWORK,
-        "DEFAULT_THROTTLE_RATES": {"portal_otp": "1000/hour", "login": "1000/minute"},
+        "DEFAULT_THROTTLE_RATES": {"portal_otp": "1000/hour", "login": "1000/minute", "signup": "1000/hour"},
     }
     from django.core.cache import cache
 

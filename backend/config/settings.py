@@ -25,6 +25,9 @@ def env_list(name, default=""):
 
 
 DEBUG = env_bool("DEBUG", False)
+# Lets a new business create its own account from the sign-in page. Real M-Pesa payouts
+# for such a business stay locked until an operator ticks "payouts enabled" in the admin.
+ALLOW_SIGNUP = env_bool("ALLOW_SIGNUP", True)
 SECRET_KEY = env("SECRET_KEY", "dev-only-insecure-key-change-me" if DEBUG else None)
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be set when DEBUG is off")
@@ -137,7 +140,7 @@ REST_FRAMEWORK = {
     "COERCE_DECIMAL_TO_STRING": True,
     "URL_FORMAT_OVERRIDE": None,  # ?format=csv|pdf is ours, not DRF content negotiation
     "EXCEPTION_HANDLER": "apps.accounts.exceptions.exception_handler",
-    "DEFAULT_THROTTLE_RATES": {"portal_otp": "5/hour", "login": "20/minute"},
+    "DEFAULT_THROTTLE_RATES": {"portal_otp": "5/hour", "login": "20/minute", "signup": "10/hour"},
 }
 
 SIMPLE_JWT = {
@@ -156,6 +159,10 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    # Ask Safaricom about payments whose result callback never arrived.
+    "check-stuck-payments": {"task": "apps.payments.tasks.check_stuck_payments", "schedule": 300.0},
+}
 
 # M-Pesa (Safaricom Daraja B2C). MPESA_PROVIDER=mock simulates Safaricom locally.
 MPESA = {
@@ -172,6 +179,16 @@ MPESA = {
     "MOCK_CALLBACK_DELAY_SECONDS": int(env("MPESA_MOCK_CALLBACK_DELAY_SECONDS", "3")),
     "MAX_PER_TRANSACTION": env("MPESA_MAX_PER_TRANSACTION", "250000.00"),
     "MIN_PER_TRANSACTION": env("MPESA_MIN_PER_TRANSACTION", "10.00"),
+    # A payment still "sent" this long after submission gets a Transaction Status Query,
+    # repeated every STATUS_CHECK_INTERVAL; after STATUS_CHECK_MAX unanswered checks it is
+    # flagged for a person to reconcile against the M-Pesa statement.
+    "STATUS_CHECK_AFTER_MINUTES": int(env("MPESA_STATUS_CHECK_AFTER_MINUTES", "15")),
+    "STATUS_CHECK_INTERVAL_MINUTES": int(env("MPESA_STATUS_CHECK_INTERVAL_MINUTES", "15")),
+    "STATUS_CHECK_MAX": int(env("MPESA_STATUS_CHECK_MAX", "4")),
+    # Before a pay run is sent, require an Account Balance answer no older than this that
+    # shows enough in the Utility Account (B2C pays from it). Set 0 to switch the check off.
+    "BALANCE_MAX_AGE_MINUTES": int(env("MPESA_BALANCE_MAX_AGE_MINUTES", "30")),
+    "MOCK_BALANCE": env("MPESA_MOCK_BALANCE", "1000000.00"),
 }
 
 # SMS (Africa's Talking). SMS_PROVIDER=console logs messages instead of sending.
@@ -198,3 +215,30 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
 }
+
+# Error reporting. Off unless SENTRY_DSN is set. Request bodies, cookies and user
+# details are not sent: farmer names, phones and IDs must not leave the system.
+SENTRY_DSN = env("SENTRY_DSN", "")
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    def _scrub(event, hint):
+        request = event.get("request") or {}
+        for key in ("data", "cookies", "query_string"):
+            request.pop(key, None)
+        headers = request.get("headers") or {}
+        for key in list(headers):
+            if key.lower() in ("authorization", "cookie"):
+                headers.pop(key)
+        event.pop("user", None)
+        return event
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=env("SENTRY_ENVIRONMENT", "development" if DEBUG else "production"),
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        traces_sample_rate=float(env("SENTRY_TRACES_SAMPLE_RATE", "0")),
+        before_send=_scrub,
+    )

@@ -104,13 +104,25 @@ The farmer portal is at http://localhost:3000/portal/mavuno-fresh. A farmer ente
 
 ### Android
 
-Open `android/` in Android Studio (Ladybug or newer), let Gradle sync, and run on an emulator. The default server address `http://10.0.2.2:8000/api/v1/` reaches the API running on your laptop. Sign in as a clerk once with signal; after that, deliveries can be recorded in airplane mode and upload when the phone is back online. CI builds a debug APK on every push (Actions tab, artifact `shambapay-clerk-debug-apk`).
+Open `android/` in Android Studio (Ladybug or newer), let Gradle sync, and run on an emulator. A local build's default server address, `http://10.0.2.2:8000/api/v1/`, reaches the API running on your laptop. CI builds start with the live API address instead (see `SHAMBAPAY_API_URL` below). The sign-in screen accepts an address typed without `https://` or `/api/v1/` and adds them. Sign in as a clerk once with signal; after that, deliveries can be recorded in airplane mode and upload when the phone is back online. CI builds a debug APK on every push (Actions tab, artifact `shambapay-clerk-debug-apk`).
+
+**Screens and test builds.** `ScreenshotTest` renders every screen with sample data to `android/app/build/screenshots` (`./gradlew testDebugUnitTest -Pscreenshots`); CI publishes them as `clerk-app-screens.zip` beside the test APK on the `clerk-app-latest` pre-release. Debug builds are signed with `android/app/shared-debug.keystore` (password `android`), so each new test APK installs over the last one and keeps the deliveries on the phone. It is not used for release builds.
+
+**Release builds.** CI also builds a shrunk release APK and a Play Store bundle (`shambapay-clerk-release`). They are signed when the repository has these GitHub secrets: `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Two optional secrets: `SHAMBAPAY_API_URL` sets the server address the app starts with (without it, CI uses the free Render API, `https://shambapay-api.onrender.com/api/v1/`), and `SHAMBAPAY_SENTRY_DSN` turns on crash reports to Sentry (no farmer names or phone numbers are sent). The version code is the CI run number. To build locally, set the same names as environment variables or in `~/.gradle/gradle.properties` (`SHAMBAPAY_KEYSTORE_FILE` points at the `.jks`), then `./gradlew bundleRelease`.
+
+Create the upload key once with `keytool -genkeypair -v -keystore shambapay-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`, keep it and its passwords outside the repository, and back it up.
+
+**Play Store internal testing.** Needs a Google Play developer account. Create the app in Play Console, turn on Play App Signing, upload the `.aab` from the CI artifact to Testing, Internal testing, and add the clerks' Google accounts as testers. Play requires a privacy policy URL and a Data safety form; the app collects farmer names, phone numbers, national IDs and delivery weights for the business's own payments.
 
 ### Tests
 
 ```bash
 cd backend && pytest
 ```
+
+Browser tests run against a running stack with demo data (Docker Compose, or the two dev servers): `cd web && npx playwright install chromium && npm run e2e`. They sign in as the accountant, draft a pay run, approve it as the owner, check the float, send it and see the mock M-Pesa results, and check the portal's Kiswahili switch. CI runs them on every push (job `e2e`). They create a pay run, so run them on a fresh database.
+
+**Error reporting.** Set `SENTRY_DSN` on the API and worker to send errors to Sentry (`SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE` optional). Request bodies, cookies, query strings, auth headers and user details are stripped before anything is sent. The Android app takes its own DSN at build time (see Android). Render's health check already watches `/health/`; add an uptime monitor on that URL for alerts.
 
 45 tests cover the spec's rules, including the worked example (120.5 kg gross, 2.5 kg crates, KES 70/kg, KES 1,000 advance, KES 7,260 paid), offline sync of 20 deliveries with no duplicates, two-person pay run approval, failed payment retry, callback forgery, the PostgreSQL append-only trigger and isolation between two businesses.
 
@@ -128,6 +140,12 @@ cd backend && pytest
 | Farmer | See their own statement in the portal after an SMS code | See anyone else's data |
 
 Roles are enforced on the server in permission classes (`apps/accounts/permissions.py`). The web app only hides buttons; a forbidden call gets a 403.
+
+### New businesses
+
+A new business signs up at `/signup` (link on the sign-in page) with its name, first collection point and the owner's details. That creates the business, the collection point and an owner account, and signs the owner in. The owner then adds prices, farmers, clerks and accountants as usual.
+
+All businesses on one deployment pay out from the same M-Pesa shortcode, so a business that signed itself up cannot send real payouts until the operator ticks **Payouts enabled** for it in the Django admin (`/admin/accounts/organization/`). Until then it can prepare and approve pay runs; sending them returns an error that explains the wait. With `MPESA_PROVIDER=mock` nothing is locked, because no money moves. Businesses that existed before sign-up was added keep payouts on. Set `ALLOW_SIGNUP=0` to close sign-up; the endpoint is also limited to 10 sign-ups an hour per address.
 
 ### Money rules
 
@@ -190,9 +208,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 
 **Accounts and auth**
 - Staff sign in with **email and password**; JWT access tokens last 30 minutes, refresh tokens 7 days with rotation. Login is rate limited (20/minute).
-- The web app keeps tokens in `localStorage`. This is simple and fine for a portfolio; a production deployment should move to httpOnly cookies issued by a Next.js route handler.
+- **The web app never exposes a JWT to page scripts.** Sign-in goes through `/api/auth/login` on the Next.js server, which keeps the access and refresh tokens in httpOnly, SameSite=Lax cookies scoped to `/api` (Secure over HTTPS). Every staff API call goes to `/api/proxy/...`, which adds the token, refreshes it once on a 401, and refuses state-changing requests whose `Origin` is another site. In Docker the proxy reaches Django at `API_INTERNAL_URL` (`http://api:8000/api/v1`); elsewhere it uses `NEXT_PUBLIC_API_URL`. The farmer portal still calls the API directly with its own 12-hour, read-only token.
 - Users are deactivated, never deleted. An owner cannot deactivate themselves.
 - The Android app is for clerks (owners may also use it). Accountants are told to use the web app.
+- The phone keeps only the clerk's own collection point's active farmers. `farmers/lookup/` returns changes since the last sync in pages of 2,000, plus a `removed` list (suspended, or moved to another point) that the phone deletes. Signing in as a different user clears the cache.
+- **Rejected deliveries.** When the server rejects an uploaded delivery, the phone shows the reason in plain words. The clerk opens it, corrects the entry (same delivery, same time) and it uploads again, or deletes it; only rejected deliveries can be changed or deleted on the phone, because the server never stored them.
+- **Receipt at the scale.** After saving a delivery the phone shows a receipt the clerk can send by SMS from the phone (the phone's own SMS app, so it works without data) or share to another app, including Bluetooth thermal-printer apps that accept shared text. Before upload it carries a provisional reference and the phone's price, marked as an estimate; once uploaded it shows the server's receipt number and amount. Tapping any delivery on the home screen opens its receipt. The server's own SMS receipt is still sent after upload.
+- **Farmers can be registered offline** on the phone. Each registration carries a `client_uuid`, uploads through `farmers/sync/` before any deliveries, and a retried upload never creates a second farmer. If a farmer with the same national ID **and** phone already exists (for example registered at another point), the phone uses that farmer instead; if only one of the two matches, the registration is rejected and the clerk fixes it on the phone. Deliveries for a new farmer wait on the phone until the farmer has a code. Room migration 1 to 2 adds this; a unit test checks it against the schema Room generates.
 
 **Data model additions** (beyond the spec's twelve tables)
 - `organizations`: every table has an `organization` foreign key now, and every query is filtered by the caller's organization. This delivers the phase 3 "two businesses on one system" requirement; there is a test for it.
@@ -216,10 +238,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 - Payouts are whole shillings; cents carry forward.
 - A draft can be cancelled, which releases the reserved balances.
 - A Daraja **queue timeout** means Safaricom did not process the request, so the payment is marked failed and can be retried. A network error while sending leaves the payment as `sent` and waits for the callback, because Safaricom may have received it.
+- **Float check.** B2C pays out of the shortcode's Utility Account. Before a pay run is sent (or failed payments retried), the API requires an Account Balance answer from Safaricom less than 30 minutes old (`MPESA_BALANCE_MAX_AGE_MINUTES`; 0 turns it off) showing enough to cover the run plus payments already in progress since that reading. The pay run page has a **Check float** button; the answer arrives by callback at `mpesa/balance/result/<token>/`. The mock reports `MPESA_MOCK_BALANCE`.
+- **Lost callbacks.** If no result arrives, the payment would stay `sent` forever. A Celery beat job (every 5 minutes, run by the worker with `--beat`) sends a Daraja Transaction Status Query for every payment still `sent` 15 minutes after submission, and again every 15 minutes. `Completed` settles it as paid; `Cancelled`, `Declined`, `Expired` or `Failed` marks it failed so it can be retried; "not found" never fails a payment on its own, because the money may still have moved. After 4 checks with no final answer, or if M-Pesa reports a different amount, the payment is flagged **needs review**: the owner looks it up on the M-Pesa statement and resolves it by hand (paid, with the receipt number, or failed), which is audited. Staff can also press "Check now" on a pay run. Timings are `MPESA_STATUS_CHECK_*` settings. The mock pays phones ending `999` without sending a callback, to demonstrate this.
 - Callbacks are matched on `OriginatorConversationID` (ours, unique per attempt) and must agree with the stored `ConversationID`; duplicates are ignored. The endpoint always answers 200 so Safaricom stops retrying.
 - Advances recorded in the ledger are cash or goods already given to the farmer. Paying an advance out by M-Pesa is not built.
 
 **SMS**
+- Each farmer has an SMS language, English or Kiswahili (`language`), chosen at registration on the web or the phone. All farmer messages come from `apps/notifications/messages.py`, and a test checks that both languages use the same placeholders. The farmer portal has an English/Kiswahili switch that starts in the farmer's SMS language. The Kiswahili wording should be checked by a native speaker before going live.
 - Messages: delivery receipt, void notice, correction notice, payment statement and portal code. All are written to `sms_logs` inside the same transaction as the change and sent after commit.
 - Africa's Talking delivery reports update the log through a token-protected callback.
 
@@ -231,7 +256,13 @@ The spec left these open. Each choice below is implemented and can be changed.
 - CSV and PDF exports are recorded in the audit log.
 
 **Hosting**
-- `render.yaml` deploys the API, a Celery worker, PostgreSQL and Key Value (Redis) on Render. The Next.js app deploys to Vercel with `web/` as the root directory and `NEXT_PUBLIC_API_URL` set. Railway or Fly.io work the same way with the two Dockerfiles. Check each host's current free tier and pricing before choosing.
+- **Free hosting (what `render.yaml` sets up):** the API on a free Render web service, the database on a free Neon Postgres (Render's free Postgres is deleted after 30 days; Neon's free tier does not expire), no Redis and no worker (`CELERY_TASK_ALWAYS_EAGER=1` runs jobs inside the request), and the web app on Vercel's free Hobby plan. No card is needed for any of them. Limits: the API sleeps after 15 minutes idle and takes about a minute to wake, the 5-minute M-Pesa status check does not run (use "Check now"), and Neon gives 0.5 GB. This is fine for a portfolio demo with the mock M-Pesa, not for real payments. Steps:
+  1. Create a free project at neon.tech and copy its connection string.
+  2. In Render: New, Blueprint, pick this repo. Paste the Neon string as `DATABASE_URL`, and leave `CORS_ALLOWED_ORIGINS` and `MPESA_CALLBACK_BASE_URL` for after the first deploy. `SEED_DEMO=1` loads the demo accounts.
+  3. In Vercel: import the repo, root directory `web`, environment variable `NEXT_PUBLIC_API_URL=https://<render service>.onrender.com/api/v1`.
+  4. Back in Render, set `CORS_ALLOWED_ORIGINS` to the Vercel address (the farmer portal calls the API from the browser) and `MPESA_CALLBACK_BASE_URL` to the Render address.
+  5. The test APK from CI starts with `https://shambapay-api.onrender.com/api/v1/`. For a different service, type its address, such as `<render service>.onrender.com`, as the server address on the sign-in screen. The first sign-in after the free service has slept can take about a minute.
+- **Paid hosting, for a real client:** add a Celery worker running `celery -A config worker --beat` (one instance), Redis (Render Key Value or Upstash), set `CELERY_TASK_ALWAYS_EAGER=0`, `USE_REDIS_CACHE=1` and `REDIS_URL`, and use a database with backups. Railway or Fly.io work the same way with the two Dockerfiles. Check each host's current pricing before choosing.
 - Daraja needs a public HTTPS callback URL even in development: run `ngrok http 8000` or `cloudflared tunnel --url http://localhost:8000` and put that address in `MPESA_CALLBACK_BASE_URL`.
 
 **Left out**, as the spec says: USSD, AI features, multi-currency, tax rules, and anything that needs real money.

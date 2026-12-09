@@ -69,11 +69,11 @@ function DeliveriesInner() {
                 <input type="checkbox" aria-label={`Select ${d.receipt_no}`} checked={selected.includes(d.id)}
                   onChange={(e) => setSelected((s) => (e.target.checked ? [...s, d.id] : s.filter((x) => x !== d.id)))} />
               )}</Td>
-              <Td><button className="font-medium text-leaf-600 hover:underline" onClick={() => { setOpen(d); setMode("view"); }}>{d.receipt_no}</button>
+              <Td><button className="whitespace-nowrap font-medium text-leaf-600 hover:underline" onClick={() => { setOpen(d); setMode("view"); }}>{d.receipt_no}</button>
                 {d.source === "android" && <span className="muted ml-1 text-xs">📱</span>}</Td>
               <Td className="whitespace-nowrap">{dateTime(d.delivered_at)}<br /><span className="muted text-xs">{d.collection_point_name}</span></Td>
               <Td>{d.farmer}<br /><span className="muted text-xs">{d.farmer_name}</span></Td>
-              <Td>{label(d.variety)} {label(d.crop)}<br /><span className="muted text-xs">{label(d.grade)}</span></Td>
+              <Td className="whitespace-nowrap">{label(d.variety)} {label(d.crop)}<br /><span className="muted text-xs">{label(d.grade)}</span></Td>
               <Td right>{kg(d.adjusted_net_kg)}{d.adjustments.length > 0 && <span className="muted block text-xs">orig {d.net_kg}</span>}</Td>
               <Td right>{kes(d.adjusted_amount)}</Td>
               <Td right>{d.dry_matter_pct ?? ""}{d.maturity_pass === false && <span className="block text-xs text-red-600">fail</span>}</Td>

@@ -1,36 +1,35 @@
 @import "tailwindcss";
 
+/* The app always uses the light green-and-white theme, whatever the device
+   setting. dark: classes only apply under a .dark class, which nothing sets. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-leaf-50: #f1f8f3;
   --color-leaf-100: #dcefe2;
   --color-leaf-200: #b9dfc6;
+  --color-leaf-300: #8fcca4;
+  --color-leaf-400: #5aae7c;
   --color-leaf-500: #2f8a57;
   --color-leaf-600: #1f6f43;
   --color-leaf-700: #185a36;
+  --color-leaf-800: #134a2c;
   --color-leaf-900: #0d3320;
   --color-soil-50: #faf6f0;
   --color-soil-100: #f2e8d9;
   --color-soil-500: #a8743a;
   --color-soil-700: #6f4a22;
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow-card: 0 1px 2px rgb(13 51 32 / 0.04), 0 6px 20px -10px rgb(13 51 32 / 0.14);
 }
 
 :root {
-  --bg: #f7f8f6;
+  color-scheme: light;
+  --bg: #f2f5f0;
   --panel: #ffffff;
   --ink: #17201a;
   --muted: #5d6b62;
-  --line: #e2e7e3;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1512;
-    --panel: #161e1a;
-    --ink: #e6ede8;
-    --muted: #93a39a;
-    --line: #26322b;
-  }
+  --line: #e3e9e2;
 }
 
 body {

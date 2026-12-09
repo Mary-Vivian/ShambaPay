@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models, transaction
 
@@ -17,6 +18,11 @@ class Organization(models.Model):
         help_text="Balances below this carry forward to the next pay run.",
     )
     sms_signature = models.CharField(max_length=30, default="ShambaPay")
+    payouts_enabled = models.BooleanField(
+        default=False,
+        help_text="Real M-Pesa pay runs are allowed. Businesses that sign up themselves start with this off "
+        "until the platform operator has checked them.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -24,6 +30,12 @@ class Organization(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def payouts_locked(self):
+        """True while this business may not send real M-Pesa payouts. The mock provider
+        moves no money, so nothing is locked on a demo deployment."""
+        return not self.payouts_enabled and settings.MPESA["PROVIDER"] != "mock"
 
 
 class OrgScopedModel(models.Model):

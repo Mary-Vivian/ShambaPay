@@ -9,13 +9,20 @@ from rest_framework.decorators import action, api_view, authentication_classes, 
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from apps.accounts.exceptions import BusinessRuleError
 from apps.accounts.mixins import OrgScopedViewSetMixin
 from apps.accounts.permissions import ACCOUNTANT, OWNER
 from apps.deliveries.serializers import ReasonSerializer
 
 from . import services
 from .models import Payment, PayRun
-from .serializers import PaymentSerializer, PayRunCreateSerializer, PayRunDetailSerializer, PayRunSerializer
+from .serializers import (
+    PaymentResolveSerializer,
+    PaymentSerializer,
+    PayRunCreateSerializer,
+    PayRunDetailSerializer,
+    PayRunSerializer,
+)
 
 log = logging.getLogger(__name__)
 
@@ -81,9 +88,28 @@ class PayRunViewSet(OrgScopedViewSetMixin, mixins.ListModelMixin, mixins.Retriev
 class PaymentViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     queryset = Payment.objects.select_related("farmer")
     serializer_class = PaymentSerializer
-    role_map = {"*": (OWNER, ACCOUNTANT)}
-    filterset_fields = ["pay_run", "farmer", "status"]
+    role_map = {"*": (OWNER, ACCOUNTANT), "resolve": (OWNER,)}
+    filterset_fields = ["pay_run", "farmer", "status", "needs_review"]
     search_fields = ["mpesa_receipt", "farmer__farmer_code", "phone"]
+
+    @action(detail=True, methods=["post"], url_path="check-status")
+    def check_status(self, request, pk=None):
+        """Ask Safaricom now about a payment that is still waiting for its result."""
+        p = self.get_object()
+        if p.status != Payment.Status.SENT:
+            raise BusinessRuleError(f"Only a payment waiting for M-Pesa can be checked; this one is {p.status}.")
+        services.query_payment_status(p.id, user=request.user, request=request, manual=True)
+        p.refresh_from_db()
+        return Response(PaymentSerializer(p).data)
+
+    @action(detail=True, methods=["post"])
+    def resolve(self, request, pk=None):
+        """Owner settles a payment by hand after checking the M-Pesa statement."""
+        ser = PaymentResolveSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        p = services.resolve_payment(payment=self.get_object(), user=request.user, request=request, **ser.validated_data)
+        p.refresh_from_db()
+        return Response(PaymentSerializer(p).data)
 
 
 def _check_token(token):
@@ -115,4 +141,71 @@ def b2c_result(request, token):
 def b2c_timeout(request, token):
     _check_token(token)
     services.handle_result(_body(request), kind="timeout")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def status_result(request, token):
+    """Safaricom ResultURL for Transaction Status Queries."""
+    _check_token(token)
+    services.handle_status_result(_body(request), kind="result")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def status_timeout(request, token):
+    _check_token(token)
+    services.handle_status_result(_body(request), kind="timeout")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["GET", "POST"])
+def mpesa_balance(request):
+    """GET: latest float reading. POST: ask Safaricom again (owner, accountant)."""
+    if request.user.role not in (OWNER, ACCOUNTANT):
+        return Response({"detail": "Only the owner or accountant can see the M-Pesa float."}, status=403)
+    if request.method == "POST":
+        row = services.request_balance_check(user=request.user, request=request)
+        return Response(_balance_data(row, services.latest_balance()), status=202)
+    return Response(_balance_data(None, services.latest_balance()))
+
+
+def _balance_data(pending, latest):
+    def one(b):
+        if b is None:
+            return None
+        return {
+            "utility_available": None if b.utility_available is None else str(b.utility_available),
+            "working_available": None if b.working_available is None else str(b.working_available),
+            "checked_at": b.checked_at,
+            "requested_at": b.requested_at,
+            "result_desc": b.result_desc,
+        }
+
+    return {
+        "latest": one(latest),
+        "request": one(pending),
+        "max_age_minutes": settings.MPESA["BALANCE_MAX_AGE_MINUTES"],
+    }
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def balance_result(request, token):
+    _check_token(token)
+    services.handle_balance_result(_body(request), kind="result")
+    return Response({"ResultCode": 0, "ResultDesc": "Accepted"})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def balance_timeout(request, token):
+    _check_token(token)
+    services.handle_balance_result(_body(request), kind="timeout")
     return Response({"ResultCode": 0, "ResultDesc": "Accepted"})

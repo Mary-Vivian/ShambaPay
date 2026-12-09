@@ -31,6 +31,7 @@ class FarmerSerializer(serializers.ModelSerializer):
             "consent_data",
             "consent_sms",
             "consent_at",
+            "language",
             "status",
             "balance",
             "created_at",

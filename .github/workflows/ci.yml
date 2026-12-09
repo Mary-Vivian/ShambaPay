@@ -53,8 +53,72 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  # Runs the real stack (Django + Next.js, mock M-Pesa) and drives it in a browser:
+  # sign-in, pay run draft, approval by a second person, float check, payment, portal.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: shambapay
+          POSTGRES_USER: shambapay
+          POSTGRES_PASSWORD: shambapay
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shambapay" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://shambapay:shambapay@localhost:5432/shambapay
+      DEBUG: "1"
+      CELERY_TASK_ALWAYS_EAGER: "1"
+      MPESA_MOCK_CALLBACK_DELAY_SECONDS: "0"
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Start the API with demo data
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          python manage.py migrate --noinput
+          python manage.py seed_demo
+          nohup python manage.py runserver 8000 > ../api.log 2>&1 &
+      - name: Build and start the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          nohup npm start > ../web.log 2>&1 &
+          npx playwright install --with-deps chromium
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/login > /dev/null && curl -sf http://localhost:8000/health/ > /dev/null && break; sleep 2; done
+      - name: Browser tests
+        working-directory: web
+        run: npx playwright test --trace retain-on-failure
+      - if: failure()
+        run: tail -n 100 api.log web.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+
   android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to publish the test APK as a release download
+    env:
+      # The server address the app's sign-in screen starts with, in debug and release builds:
+      # the free Render API, unless the repository has a SHAMBAPAY_API_URL secret.
+      SHAMBAPAY_API_URL: ${{ secrets.SHAMBAPAY_API_URL || 'https://shambapay-api.onrender.com/api/v1/' }}
     defaults:
       run:
         working-directory: android
@@ -65,8 +129,86 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon assembleDebug
+      # Unit tests also check the Room migration against the schema Room generates.
+      - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+      - name: Show the Room schema if the migration test failed
+        if: failure()
+        run: |
+          grep -o '"createSql": "[^"]*' app/schemas/*/*.json || true
       - uses: actions/upload-artifact@v4
         with:
           name: shambapay-clerk-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      # Artifacts download as zip files, which phones cannot install. Also publish the
+      # debug APK as a plain .apk on a pre-release, replaced on every build:
+      # https://github.com/<owner>/<repo>/releases/download/clerk-app-latest/shambapay-clerk.apk
+      - name: Publish the test APK as a direct download
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk shambapay-clerk.apk
+          gh release view clerk-app-latest > /dev/null 2>&1 || gh release create clerk-app-latest \
+            --prerelease --target "${{ github.sha }}" --title "Clerk app, latest test build" \
+            --notes "Debug build of the clerk app from the latest CI run, for testing on a phone. Not for the Play Store."
+          gh release upload clerk-app-latest shambapay-clerk.apk --clobber
+          echo "Built from ${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_STEP_SUMMARY"
+      # Release build with R8 shrinking. Signed when the repository has these secrets:
+      # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+      # Optional: SHAMBAPAY_SENTRY_DSN (crash reports). SHAMBAPAY_API_URL is set for the whole job above.
+      - name: Release build (APK and Play Store bundle)
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SHAMBAPAY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SHAMBAPAY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SHAMBAPAY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SHAMBAPAY_SENTRY_DSN: ${{ secrets.SHAMBAPAY_SENTRY_DSN }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export SHAMBAPAY_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          fi
+          ./gradlew --no-daemon assembleRelease bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shambapay-clerk-release
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+
+  # Renders every phone screen with sample data (android/app/src/test/.../ScreenshotTest.kt), so the
+  # design can be checked without a phone. The PNGs are an artifact and, for this repository's
+  # branches, a zip next to the test APK on the clerk-app-latest pre-release.
+  android-screens:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon testDebugUnitTest -Pscreenshots --tests "*ScreenshotTest"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clerk-app-screens
+          path: android/app/build/screenshots
+      - name: Publish the screenshots next to the test APK
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd app/build/screenshots && zip -q ../clerk-app-screens.zip *.png)
+          gh release view clerk-app-latest > /dev/null 2>&1 || gh release create clerk-app-latest \
+            --prerelease --target "${{ github.sha }}" --title "Clerk app, latest test build" \
+            --notes "Debug build of the clerk app from the latest CI run, for testing on a phone. Not for the Play Store."
+          gh release upload clerk-app-latest app/build/clerk-app-screens.zip --clobber

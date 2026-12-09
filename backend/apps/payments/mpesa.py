@@ -36,6 +36,61 @@ def callback_urls():
     )
 
 
+def status_callback_urls():
+    cfg = settings.MPESA
+    base = cfg["CALLBACK_BASE_URL"].rstrip("/")
+    token = cfg["CALLBACK_TOKEN"]
+    return (
+        f"{base}/api/v1/mpesa/status/result/{token}/",
+        f"{base}/api/v1/mpesa/status/timeout/{token}/",
+    )
+
+
+def balance_callback_urls():
+    cfg = settings.MPESA
+    base = cfg["CALLBACK_BASE_URL"].rstrip("/")
+    token = cfg["CALLBACK_TOKEN"]
+    return (
+        f"{base}/api/v1/mpesa/balance/result/{token}/",
+        f"{base}/api/v1/mpesa/balance/timeout/{token}/",
+    )
+
+
+def parse_account_balance(value):
+    """'Working Account|KES|46713.00|46713.00|0.00|0.00&Utility Account|KES|228037.00|...'
+    -> {"Working Account": Decimal("46713.00"), "Utility Account": Decimal("228037.00")}.
+    The third field of each account is the available amount."""
+    from decimal import Decimal, InvalidOperation
+
+    out = {}
+    for part in str(value or "").split("&"):
+        fields = part.split("|")
+        if len(fields) >= 3:
+            try:
+                out[fields[0].strip()] = Decimal(fields[2].strip())
+            except InvalidOperation:
+                continue
+    return out
+
+
+def _parse_submit(resp):
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {"raw": resp.text[:500]}
+    if resp.status_code >= 500:
+        return SubmitResult(accepted=False, definitive=False, description=f"HTTP {resp.status_code}", raw=data)
+    code = str(data.get("ResponseCode", data.get("errorCode", resp.status_code)))
+    accepted = resp.status_code == 200 and code == "0"
+    return SubmitResult(
+        accepted=accepted,
+        conversation_id=data.get("ConversationID", ""),
+        response_code=code,
+        description=data.get("ResponseDescription") or data.get("errorMessage") or "",
+        raw=data,
+    )
+
+
 class DarajaClient:
     name = "daraja"
 
@@ -85,26 +140,68 @@ class DarajaClient:
         except requests.RequestException as exc:
             # Unknown outcome: Safaricom may have received it. Do not mark failed.
             return SubmitResult(accepted=False, definitive=False, description=f"network: {exc}"[:255])
+        return _parse_submit(resp)
+
+    def transaction_status(self, *, query_ocid, original_ocid, phone, amount, receipt=""):
+        """Transaction Status Query for a B2C payment. The answer arrives later at the
+        status ResultURL. Safaricom finds the payment by our OriginatorConversationID
+        (OriginalConversationID) when there is no M-Pesa receipt yet."""
+        result_url, timeout_url = status_callback_urls()
+        body = {
+            "Initiator": self.cfg["INITIATOR_NAME"],
+            "SecurityCredential": self.cfg["SECURITY_CREDENTIAL"],
+            "CommandID": "TransactionStatusQuery",
+            "TransactionID": receipt,
+            "OriginalConversationID": original_ocid,
+            "OriginatorConversationID": query_ocid,
+            "PartyA": self.cfg["SHORTCODE"],
+            "IdentifierType": "4",
+            "ResultURL": result_url,
+            "QueueTimeOutURL": timeout_url,
+            "Remarks": "Payment status check",
+            "Occasion": query_ocid[:100],
+        }
         try:
-            data = resp.json()
-        except ValueError:
-            data = {"raw": resp.text[:500]}
-        if resp.status_code >= 500:
-            return SubmitResult(accepted=False, definitive=False, description=f"HTTP {resp.status_code}", raw=data)
-        code = str(data.get("ResponseCode", data.get("errorCode", resp.status_code)))
-        accepted = resp.status_code == 200 and code == "0"
-        return SubmitResult(
-            accepted=accepted,
-            conversation_id=data.get("ConversationID", ""),
-            response_code=code,
-            description=data.get("ResponseDescription") or data.get("errorMessage") or "",
-            raw=data,
-        )
+            resp = requests.post(
+                f"{self.base}/mpesa/transactionstatus/v1/query",
+                json=body,
+                headers={"Authorization": f"Bearer {self.token()}"},
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return SubmitResult(accepted=False, definitive=False, description=f"network: {exc}"[:255])
+        return _parse_submit(resp)
+
+    def account_balance(self, *, query_ocid):
+        """Account Balance query for the shortcode. The answer arrives at the balance ResultURL."""
+        result_url, timeout_url = balance_callback_urls()
+        body = {
+            "Initiator": self.cfg["INITIATOR_NAME"],
+            "SecurityCredential": self.cfg["SECURITY_CREDENTIAL"],
+            "CommandID": "AccountBalance",
+            "PartyA": self.cfg["SHORTCODE"],
+            "IdentifierType": "4",
+            "Remarks": "Float check before pay run",
+            "QueueTimeOutURL": timeout_url,
+            "ResultURL": result_url,
+            "OriginatorConversationID": query_ocid,
+        }
+        try:
+            resp = requests.post(
+                f"{self.base}/mpesa/accountbalance/v1/query",
+                json=body,
+                headers={"Authorization": f"Bearer {self.token()}"},
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return SubmitResult(accepted=False, definitive=False, description=f"network: {exc}"[:255])
+        return _parse_submit(resp)
 
 
 class MockClient:
     """Accepts every request and schedules a fake result callback. A phone ending in
-    000 fails with ResultCode 2001 so the retry flow can be demonstrated."""
+    000 fails with ResultCode 2001 so the retry flow can be demonstrated. A phone ending
+    in 999 is paid but its callback is "lost", so the status check can be demonstrated."""
 
     name = "mock"
 
@@ -112,10 +209,11 @@ class MockClient:
         conversation_id = f"AG_MOCK_{uuid.uuid4().hex[:16]}"
         from .tasks import mock_result_callback
 
-        mock_result_callback.apply_async(
-            args=[originator_conversation_id, conversation_id, phone, str(amount)],
-            countdown=settings.MPESA["MOCK_CALLBACK_DELAY_SECONDS"],
-        )
+        if not phone.endswith("999"):
+            mock_result_callback.apply_async(
+                args=[originator_conversation_id, conversation_id, phone, str(amount)],
+                countdown=settings.MPESA["MOCK_CALLBACK_DELAY_SECONDS"],
+            )
         return SubmitResult(
             accepted=True,
             conversation_id=conversation_id,
@@ -123,6 +221,25 @@ class MockClient:
             description="Accept the service request successfully.",
             raw={"mock": True},
         )
+
+    def account_balance(self, *, query_ocid):
+        conversation_id = f"AG_MOCKB_{uuid.uuid4().hex[:16]}"
+        from .tasks import mock_balance_callback
+
+        mock_balance_callback.apply_async(
+            args=[query_ocid, conversation_id], countdown=settings.MPESA["MOCK_CALLBACK_DELAY_SECONDS"]
+        )
+        return SubmitResult(accepted=True, conversation_id=conversation_id, response_code="0", raw={"mock": True})
+
+    def transaction_status(self, *, query_ocid, original_ocid, phone, amount, receipt=""):
+        conversation_id = f"AG_MOCKQ_{uuid.uuid4().hex[:16]}"
+        from .tasks import mock_status_callback
+
+        mock_status_callback.apply_async(
+            args=[query_ocid, conversation_id, original_ocid, phone, str(amount)],
+            countdown=settings.MPESA["MOCK_CALLBACK_DELAY_SECONDS"],
+        )
+        return SubmitResult(accepted=True, conversation_id=conversation_id, response_code="0", raw={"mock": True})
 
 
 def get_client():
@@ -151,3 +268,51 @@ def build_mock_result(originator_conversation_id, conversation_id, phone, amount
             ]
         }
     return {"Result": result}
+
+
+def build_mock_status_result(query_ocid, conversation_id, original_ocid, phone, amount):
+    """What Safaricom's status ResultURL would receive: a phone ending in 000 was
+    declined, anything else completed."""
+    declined = phone.endswith("000")
+    receipt = "" if declined else f"S{uuid.uuid4().hex[:9].upper()}"
+    return {
+        "Result": {
+            "ResultType": 0,
+            "ResultCode": 0,
+            "ResultDesc": "The service request is processed successfully.",
+            "OriginatorConversationID": query_ocid,
+            "ConversationID": conversation_id,
+            "TransactionID": receipt,
+            "ResultParameters": {
+                "ResultParameter": [
+                    {"Key": "ReceiptNo", "Value": receipt},
+                    {"Key": "TransactionStatus", "Value": "Declined" if declined else "Completed"},
+                    {"Key": "Amount", "Value": float(amount)},
+                    {"Key": "OriginatorConversationID", "Value": original_ocid},
+                    {"Key": "DebitPartyName", "Value": "600000 - Mock Aggregator"},
+                ]
+            },
+        }
+    }
+
+
+def build_mock_balance_result(query_ocid, conversation_id):
+    utility = settings.MPESA["MOCK_BALANCE"]
+    return {
+        "Result": {
+            "ResultType": 0,
+            "ResultCode": 0,
+            "ResultDesc": "The service request is processed successfully.",
+            "OriginatorConversationID": query_ocid,
+            "ConversationID": conversation_id,
+            "ResultParameters": {
+                "ResultParameter": [
+                    {
+                        "Key": "AccountBalance",
+                        "Value": f"Working Account|KES|0.00|0.00|0.00|0.00&Utility Account|KES|{utility}|{utility}|0.00|0.00",
+                    },
+                    {"Key": "BOCompletedTime", "Value": 20261208120000},
+                ]
+            },
+        }
+    }

@@ -30,7 +30,13 @@ android/.idea/
 *.apk
 *.aab
 *.keystore
+# Shared debug key for test builds only (password "android"); release keys stay out of git.
+!android/app/shared-debug.keystore
 *.jks
 
 # OS
 .DS_Store
+
+# Playwright
+web/playwright-report/
+web/test-results/
