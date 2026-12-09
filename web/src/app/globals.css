@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* The app always uses the light green-and-white theme, whatever the device
+   setting. dark: classes only apply under a .dark class, which nothing sets. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-leaf-50: #f1f8f3;
   --color-leaf-100: #dcefe2;
@@ -20,21 +24,12 @@
 }
 
 :root {
+  color-scheme: light;
   --bg: #f2f5f0;
   --panel: #ffffff;
   --ink: #17201a;
   --muted: #5d6b62;
   --line: #e3e9e2;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1512;
-    --panel: #161e1a;
-    --ink: #e6ede8;
-    --muted: #93a39a;
-    --line: #26322b;
-  }
 }
 
 body {
